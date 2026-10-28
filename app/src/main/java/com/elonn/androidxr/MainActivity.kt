@@ -837,7 +837,9 @@ private fun SpaceMarker(
             .padding(ElonnSpacing.xs),
     ) {
         // Space markers are read at a distance inside a headset, so they use body-scale type.
-        Text(obj.title.ifBlank { obj.id }, style = MaterialTheme.typography.titleLarge, color = Color.White)
+        if (obj.title.isNotBlank()) {
+            Text(obj.title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+        }
         Text("${distanceMeters.toInt()}m away", style = MaterialTheme.typography.bodyLarge, color = Color.White)
     }
 }
@@ -1371,7 +1373,9 @@ private fun ObjectRow(
                 maxHeight = 120.dp,
             )
         }
-        Text(obj.title.ifBlank { obj.id }, style = MaterialTheme.typography.titleMedium)
+        if (obj.title.isNotBlank()) {
+            Text(obj.title, style = MaterialTheme.typography.titleMedium)
+        }
         if (meta.isNotBlank()) {
             Text(meta, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
