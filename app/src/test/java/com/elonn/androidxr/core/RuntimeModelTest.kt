@@ -15,6 +15,25 @@ import org.junit.Test
  */
 class RuntimeModelTest {
 
+    @Test
+    fun canonicalTextNeverFallsBackToSiblingOrNestedFields() {
+        for (title in listOf("Canonical heading", "")) {
+            val obj = JSONObject()
+                .put("id", "object:text")
+                .put("type", "test.object")
+                .put("title", title)
+                .put("name", "Independent name")
+                .put("summary", "")
+                .put("description", "Independent description")
+                .put("content", JSONObject().put("title", "Nested heading").put("summary", "Nested summary"))
+            val dataset = JSONObject().put("id", "dataset:world:text")
+                .put("objects", org.json.JSONArray().put(obj))
+            val state = RuntimeInterpreter.apply(dataset)
+            assertEquals(title, state.objectsById["object:text"]?.title)
+            assertEquals("", state.objectsById["object:text"]?.summary)
+        }
+    }
+
     private fun objectWithBody(bodyJson: String): WorldObject = WorldObject(
         id = "object:test",
         type = "test.object",
