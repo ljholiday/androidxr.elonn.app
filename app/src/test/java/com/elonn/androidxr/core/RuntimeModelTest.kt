@@ -16,6 +16,16 @@ import org.junit.Test
 class RuntimeModelTest {
 
     @Test
+    fun blankCarryTitleNeverDisplaysAnInternalObjectId() {
+        val obj = objectWithBody("[]").copy(id = "time.calendar_object:104")
+        assertEquals("", RuntimeState.Empty.carryTitle(obj))
+        val navigation = NavigationEntry("World heading", 0, false, "", "")
+        val state = RuntimeState.Empty.copy(navigationById = mapOf(obj.id to navigation))
+        assertEquals("World heading", state.carryTitle(obj))
+        assertEquals("Canonical heading", RuntimeState.Empty.carryTitle(obj.copy(title = "Canonical heading")))
+    }
+
+    @Test
     fun canonicalTextNeverFallsBackToSiblingOrNestedFields() {
         for (title in listOf("Canonical heading", "")) {
             val obj = JSONObject()

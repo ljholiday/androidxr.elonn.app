@@ -213,7 +213,7 @@ data class RuntimeState(
 ) {
     /** context.objects[id].title, falling back to the Object's own title (web.elonn parity). */
     fun carryTitle(obj: WorldObject): String =
-        navigationById[obj.id]?.title?.takeIf { it.isNotBlank() } ?: obj.title.ifBlank { obj.id }
+        navigationById[obj.id]?.title?.takeIf { it.isNotBlank() } ?: obj.title
 
     companion object {
         val Empty = RuntimeState(
