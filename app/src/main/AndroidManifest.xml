@@ -7,6 +7,9 @@
     <!-- Required by androidx.xr.arcore's Anchor.create/load/persist (Jetpack XR's ARCore,
          not classic ARCore). See developer.android.com/develop/xr/jetpack-xr-sdk/arcore/anchors. -->
     <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_COARSE" />
+    <!-- Required by androidx.xr.compose's FollowTarget.ArDevice (Subspace's head-locked follow
+         API): without it, start$compose cannot read the device's tracked pose. -->
+    <uses-permission android:name="android.permission.HEAD_TRACKING" />
     <uses-feature android:name="android.hardware.camera" android:required="true" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 

@@ -14,13 +14,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.Surface
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -38,7 +34,6 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.AnchorSpace
 import androidx.xr.scenecore.PanelEntity
-import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.scene
 import com.elonn.androidxr.core.Geo
 import com.elonn.androidxr.core.WorldObject
@@ -101,6 +96,12 @@ internal fun ArCoreSpace(
             // confirmed via a real compiler error, not a guess. Literal string per
             // developer.android.com/develop/xr/jetpack-xr-sdk/arcore/anchors.
             "android.permission.SCENE_UNDERSTANDING_COARSE",
+            // Required by Subspace's FollowTarget.ArDevice (Carry's head-locked panel). Same
+            // not-yet-a-typed-constant situation as SCENE_UNDERSTANDING_COARSE above, and
+            // deliberately NOT added to hasSpacePermissions' gate for the same reason: an
+            // XR-only permission an ordinary phone's OS has no grant UI for must never
+            // permanently block Space.
+            "android.permission.HEAD_TRACKING",
         )
     LaunchedEffect(Unit) {
         if (!permissionGranted) permissionLauncher.launch(requiredPermissions)
@@ -144,16 +145,6 @@ internal fun ArCoreSpace(
     val location by rememberDeviceLocation()
     val headingDegrees by rememberDeviceHeading()
     val markersByObjectId = remember { mutableMapOf<String, PlacedMarker>() }
-    // The hosted Carry view reads these on each composition, so it always shows the current
-    // Entry, results, and Carry state rather than the state from when its panel was created.
-    val carryState = remember { mutableStateOf(carry) }
-    SideEffect { carryState.value = carry }
-    val carryPanelRef = remember { mutableStateOf<PanelEntity?>(null) }
-    DisposableEffect(Unit) {
-        onDispose {
-            carryPanelRef.value?.parent = null
-        }
-    }
 
     // The only place GPS/compass math runs: whenever the Space object set or the member's
     // location changes, reconcile which objects have a real Anchor+panel yet. Existing markers
@@ -180,66 +171,29 @@ internal fun ArCoreSpace(
         }
     }
 
-    // Carry lives in its own panel, sized CarryPanelSizeMeters and hosted like the Space markers,
-    // so it is not clipped by the system-sized Activity main panel. Each frame its pose is the
-    // head-lock calculation: a point a fixed distance ahead of the device, with the device's
-    // rotation. Space markers stay where their anchors put them and turn toward the member.
+    // Space markers stay where their anchors put them and turn toward the member every frame --
+    // unrelated to Carry's own hosting below, which no longer shares this loop.
     LaunchedEffect(session) {
         val currentSession = session ?: return@LaunchedEffect
-        // Detach any Carry panel from an earlier run first. This effect can run more than once for
-        // the same session, and each run would otherwise leave a second Carry panel in the scene.
-        // At most one Carry host per session. Remove the existing host explicitly before replacing it.
-        carryPanelRef.value?.let { previous ->
-            previous.parent = null
-        }
-        val carryView =
-            ComposeView(activity).apply {
-                setViewTreeLifecycleOwner(activity)
-                setViewTreeViewModelStoreOwner(activity)
-                setViewTreeSavedStateRegistryOwner(activity)
-                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-                setContent {
-                    ElonnTheme {
-                        // A plain view has no Surface to set the content color, so text would
-                        // fall back to black on the dark Carry windows.
-                        Surface(
-                            modifier = Modifier.fillMaxSize(),
-                            color = Color.Transparent,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ) {
-                            carryState.value?.let {
-                                carryContent(it)
-                            }
-                        }
-                    }
-                }
-            }
-        val carryPanel =
-            PanelEntity.create(
-                currentSession,
-                carryView,
-                CarryPanelSizeMeters,
-                "carry",
-                Pose(Vector3(0f, 0f, 0f), Quaternion.fromEulerAngles(0f, 0f, 0f)),
-                // The activity space is SceneCore's own default parent for panels. Without a
-                // parent, the head-lock pose written in Space.REAL_WORLD throws at runtime.
-                currentSession.scene.activitySpace,
-            )
-        carryPanelRef.value = carryPanel
-        // Stops once a newer run has replaced this panel, so only the current panel is moved.
-        while (carryPanelRef.value === carryPanel) {
+        while (true) {
             withFrameNanos {
-                val device = ArDevice.getInstance(currentSession).state.value.devicePose
-                val ahead = device.rotation * Vector3(0f, 0f, -CarryPanelDistanceMeters)
-                val carryPosition =
-                    Vector3(
-                        device.translation.x + ahead.x,
-                        device.translation.y + ahead.y,
-                        device.translation.z + ahead.z,
-                    )
-                carryPanel.setPose(Pose(carryPosition, device.rotation), Space.REAL_WORLD)
-                for (marker in markersByObjectId.values) marker.faceToward(device.translation)
+                val devicePosition = ArDevice.getInstance(currentSession).state.value.devicePose.translation
+                for (marker in markersByObjectId.values) marker.faceToward(devicePosition)
             }
+        }
+    }
+
+    // Carry is real Compose-for-XR entities, not a hand-rolled PanelEntity + per-frame setPose
+    // loop (that approach produced an oversized, pitch/roll-coupled panel confirmed disorienting
+    // live on XREAL Aura -- see SpatialCarryLayer's own doc for the full story and what replaced
+    // it). Subspace/SpatialPanel need the session via LocalSession, which nothing upstream
+    // provides here since this app creates its own XR session rather than using a standard XR
+    // activity entry point.
+    session?.let { currentSession ->
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.xr.compose.platform.LocalSession provides currentSession,
+        ) {
+            carryContent(carry)
         }
     }
 
@@ -258,15 +212,6 @@ internal fun ArCoreSpace(
  * no distance unit (dev.elonn.local canonical placement/space docs).
  */
 private const val SpacePresentationRadiusMeters = 3.0f
-
-/**
- * Distance of Carry's head-locked main panel from the viewer, in meters. A presentation choice
- * for the first implementation, fixed until a member-facing control exists.
- */
-private const val CarryPanelDistanceMeters = 1.2f
-
-/** Size of Carry's own panel. The Activity main panel is system-sized and cannot hold Carry. */
-private val CarryPanelSizeMeters = FloatSize2d(2.4f, 1.35f)
 
 /**
  * Physical size of each Space marker panel, in meters. The marker's text is laid out in density

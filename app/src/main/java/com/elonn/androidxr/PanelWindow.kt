@@ -2,6 +2,7 @@ package com.elonn.androidxr
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -270,5 +272,92 @@ private suspend fun PointerInputScope.detectResizeDrag(
             }
         }
         onDragEnd()
+    }
+}
+
+/**
+ * A Carry window on the Android XR headset: ONE SceneCore SpatialPanel per window, exactly
+ * mirroring web.elonn.local's floatingPanel() -- one draggable/resizable `<article>`, header and
+ * body as plain children inside it, never two separately-moved entities. (That was tried: header
+ * and body as two independent SpatialPanels, each with its own [movable]/[resizable], confirmed
+ * live on XREAL Aura as unusable -- "neither the header or the body drag," and before that, a
+ * single panel whose declared height toggled between two fixed values on collapse recentered
+ * around its own pose, visibly relocating the header every time "Hide" was pressed.) The fix
+ * web's CSS already uses (`updateFloatingPanelChrome`): collapsing clears the explicit height
+ * entirely rather than setting a second fixed value, so the panel naturally shrinks to its
+ * content's own measured size (here: no `.height()` on the hosting SpatialPanel at all, ever --
+ * see [SpatialCarryLayer]) instead of being resized between two states. Position and move/resize
+ * affordance are the hosting SpatialPanel's own `movable()`/`resizable()` modifiers, set by the
+ * caller; this Composable only ever renders content, the same division [FloatingWindow] draws
+ * between its own hand-rolled chrome (for the phone) and this one (for the headset).
+ */
+@Composable
+fun SpatialFloatingWindow(
+    panelId: String,
+    store: PanelStore,
+    closable: Boolean,
+    onClosed: (() -> Unit)? = null,
+    canGoBack: Boolean = false,
+    onBack: (() -> Unit)? = null,
+    objectContent: ObjectContent = ObjectContent.Empty,
+    expandOnChangeOf: Any? = null,
+    header: @Composable RowScope.(collapsed: Boolean, toggleCollapsed: () -> Unit) -> Unit,
+    body: @Composable ColumnScope.() -> Unit,
+) {
+    val saved = remember(panelId) { store.load(panelId) }
+    var collapsed by remember(panelId) { mutableStateOf(saved?.collapsed ?: false) }
+
+    fun persist() {
+        // x/y/width/height are FloatingWindow's own hand-rolled-geometry fields, meaningless here
+        // (a SpatialPanel's real position/size live in SceneCore, not PanelStore) -- saved only
+        // so a window's collapsed state round-trips if it is later opened on the phone too.
+        store.save(panelId, PanelGeometry(0f, 0f, 0f, 0f, collapsed, 0f))
+    }
+
+    fun toggleCollapsed() {
+        collapsed = !collapsed
+        persist()
+    }
+
+    LaunchedEffect(expandOnChangeOf) {
+        if (expandOnChangeOf != null && collapsed) {
+            collapsed = false
+            persist()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(ElonnRadius.panel))
+            .border(ElonnBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(ElonnRadius.panel)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = ::toggleCollapsed)
+                .padding(horizontal = ElonnSpacing.sm, vertical = ElonnSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (closable && canGoBack && onBack != null) {
+                TextButton(onClick = onBack) { Text(objectContent.backLabel) }
+            }
+            header(collapsed, ::toggleCollapsed)
+            if (closable) {
+                TextButton(onClick = ::toggleCollapsed) {
+                    Text(if (collapsed) objectContent.expandLabel else objectContent.collapseLabel)
+                }
+                TextButton(onClick = {
+                    store.forget(panelId)
+                    onClosed?.invoke()
+                }) { Text(objectContent.closeLabel) }
+            }
+        }
+
+        if (!collapsed) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = ElonnSpacing.sm, vertical = ElonnSpacing.xs)) {
+                body()
+            }
+        }
     }
 }

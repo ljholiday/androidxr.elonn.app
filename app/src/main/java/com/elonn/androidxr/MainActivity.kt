@@ -10,7 +10,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -82,6 +84,18 @@ import com.elonn.androidxr.core.WorldResource
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.xr.compose.spatial.ExperimentalFollowingSubspaceApi
+import androidx.xr.compose.spatial.Subspace
+import androidx.xr.compose.subspace.SpatialPanel
+import androidx.xr.compose.subspace.animation.follow.FollowBehavior
+import androidx.xr.compose.subspace.animation.follow.FollowTarget
+import androidx.xr.compose.subspace.animation.follow.TrackedDimensions
+import androidx.xr.compose.subspace.layout.SubspaceModifier
+import androidx.xr.compose.subspace.layout.height
+import androidx.xr.compose.subspace.layout.movable
+import androidx.xr.compose.subspace.layout.offset
+import androidx.xr.compose.subspace.layout.resizable
+import androidx.xr.compose.subspace.layout.width
 
 /**
  * The native Android XR runtime spike (decision.native_android_xr_candidate_runtime_20260924,
@@ -531,16 +545,19 @@ private fun SpaceView(
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Headset: real Jetpack XR markers through SceneCore, with Carry in its own head-locked
-        // panel. Phone: classic ARCore camera passthrough, with Carry inline. Both render the same
-        // markers through markerContent and the same Carry content through CarryLayer.
+        // Headset: real Jetpack XR markers through SceneCore, with Carry built from real
+        // Compose-for-XR Subspace/SpatialPanel entities (SpatialCarryLayer) -- each window its own
+        // independently movable/resizable spatial panel, Entry head-locked via FollowTarget.
+        // Phone: classic ARCore camera passthrough, with Carry inline (CarryLayer). Both render the
+        // same markers through markerContent; Carry's actual window/header/body content is shared
+        // between the two (FloatingWindow's nativeMoveResize flag), only its hosting differs.
         if (usesSpatialSpacePresentation(LocalContext.current)) {
             ArCoreSpace(
                 spaceObjects = spaceObjects,
                 modifier = Modifier.fillMaxSize(),
                 markerContent = markerContent,
                 carry = carry,
-                carryContent = { CarryLayer(it) },
+                carryContent = { SpatialCarryLayer(it) },
             )
         } else {
             ClassicArCoreSpace(
@@ -613,82 +630,244 @@ internal fun CarryLayer(inputs: CarryInputs) {
 
             carryObjects.forEachIndexed { index, obj ->
                 key(obj.id) {
-                    FloatingWindow(
-                        panelId = obj.id,
-                        store = panelStore,
+                    CarryObjectWindow(
+                        obj = obj,
+                        index = index,
+                        panelStore = panelStore,
                         boundsPx = boundsPx,
-                        defaultX = 24.dp + (index * 18).dp,
-                        defaultY = 320.dp + (index * 18).dp,
-                        defaultWidth = 300.dp,
-                        defaultHeight = 220.dp,
-                        closable = true,
-                        onClosed = { inputs.onClose(obj.id) },
-                        canGoBack = state.navigationById[obj.id]?.hasHistory == true,
-                        onBack = { inputs.onBack(obj.id) },
-                        objectContent = state.objectContent,
-                        header = { _, _ ->
-                            Text(
-                                state.carryTitle(obj),
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        },
-                        body = {
-                            // This window's own scrolling (FloatingWindow's body
-                            // doc): plain stacked content, so verticalScroll, not a
-                            // list -- e.g. the account Dashboard's stack of forms is
-                            // taller than the window's fixed height.
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
-                            ) {
-                                if (obj.type == "document") {
-                                    // An interpreted web document (Find's find.open result,
-                                    // dev.elonn canonical/html.md) is partitioned into semantic
-                                    // regions (content.regions), never content.body -- mirrors
-                                    // web.elonn.local's documentNode()/unity.elonn.app's
-                                    // RenderDocument() exactly, including presenting the region
-                                    // list first and never falling back to summary/body for a
-                                    // document (a region IS its content, not a substitute for
-                                    // it).
-                                    DocumentBody(
-                                        obj = obj,
-                                        focusedRegion = state.navigationById[obj.id]?.region.orEmpty(),
-                                        onFocusRegion = inputs.onFocusRegion,
-                                        state = state,
-                                    )
-                                } else {
-                                    val bodyNodes = obj.content.optJSONArray("body")
-                                    // summary and body are not a strict either/or (object.md,
-                                    // Content body: the canonical text fields "remain
-                                    // separate, top-level, and unaffected by body").
-                                    // decision.summary_is_descriptive_not_a_content_excerpt_
-                                    // 20261024: summary is an optional descriptive field,
-                                    // never a derived content excerpt -- a legitimate summary
-                                    // and a real body may coexist, and this screen never
-                                    // suppresses either based solely on the presence of the
-                                    // other, even when body carries its own real text.
-                                    if (obj.summary.isNotBlank()) {
-                                        Text(obj.summary, style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                    if (bodyNodes != null && bodyNodes.length() > 0) {
-                                        BodyContentNodes(bodyNodes, state)
-                                    }
-                                    ResourceLines(obj, state)
-                                    MemberContent(obj, state, inputs.onSelect)
-                                    ActionLines(obj, state, inputs.onDispatch)
-                                }
-                            }
-                        },
+                        state = state,
+                        inputs = inputs,
                     )
                 }
             }
         }
     }
 }
+
+/**
+ * One opened Carry Object's title, as FloatingWindow's/SpatialWindowHeader's `header` slot wants
+ * it (ignoring collapsed/toggleCollapsed -- this title never changes shape when collapsed). Tiny,
+ * but still shared rather than written twice: the phone's inline [CarryLayer] and the headset's
+ * [SpatialCarryLayer] both show exactly this.
+ */
+@Composable
+private fun RowScope.CarryObjectHeaderTitle(obj: WorldObject, state: RuntimeState) {
+    Text(
+        state.carryTitle(obj),
+        style = MaterialTheme.typography.titleMedium,
+        maxLines = 1,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+    )
+}
+
+/**
+ * One opened Carry Object's body (document regions, or summary/body/resources/members/actions).
+ * Shared between the phone's inline [CarryLayer] (hand-rolled drag/resize via [FloatingWindow])
+ * and the headset's [SpatialCarryLayer] (its own SpatialPanel, native move/resize) -- only the
+ * hosting differs, never this content.
+ */
+@Composable
+private fun CarryObjectBodyContent(
+    obj: WorldObject,
+    state: RuntimeState,
+    inputs: CarryInputs,
+    // Phone's FloatingWindow gives this a fixed-height parent, so fillMaxHeight() here means
+    // "fill that." The headset's SpatialFloatingWindow has no fixed height at all (see its own
+    // doc for why) -- an unbounded parent, where fillMaxHeight() is invalid, so SpatialCarryLayer
+    // passes an explicit height instead.
+    modifier: Modifier = Modifier.fillMaxHeight(),
+) {
+    // This window's own scrolling (FloatingWindow's body
+    // doc): plain stacked content, so verticalScroll, not a
+    // list -- e.g. the account Dashboard's stack of forms is
+    // taller than the window's fixed height.
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()),
+    ) {
+        if (obj.type == "document") {
+            // An interpreted web document (Find's find.open result,
+            // dev.elonn canonical/html.md) is partitioned into semantic
+            // regions (content.regions), never content.body -- mirrors
+            // web.elonn.local's documentNode()/unity.elonn.app's
+            // RenderDocument() exactly, including presenting the region
+            // list first and never falling back to summary/body for a
+            // document (a region IS its content, not a substitute for
+            // it).
+            DocumentBody(
+                obj = obj,
+                focusedRegion = state.navigationById[obj.id]?.region.orEmpty(),
+                onFocusRegion = inputs.onFocusRegion,
+                state = state,
+            )
+        } else {
+            val bodyNodes = obj.content.optJSONArray("body")
+            // summary and body are not a strict either/or (object.md,
+            // Content body: the canonical text fields "remain
+            // separate, top-level, and unaffected by body").
+            // decision.summary_is_descriptive_not_a_content_excerpt_
+            // 20261024: summary is an optional descriptive field,
+            // never a derived content excerpt -- a legitimate summary
+            // and a real body may coexist, and this screen never
+            // suppresses either based solely on the presence of the
+            // other, even when body carries its own real text.
+            if (obj.summary.isNotBlank()) {
+                Text(obj.summary, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (bodyNodes != null && bodyNodes.length() > 0) {
+                BodyContentNodes(bodyNodes, state)
+            }
+            ResourceLines(obj, state)
+            MemberContent(obj, state, inputs.onSelect)
+            ActionLines(obj, state, inputs.onDispatch)
+        }
+    }
+}
+
+/** One opened Carry Object's window on the phone: [FloatingWindow] combines header and body. */
+@Composable
+private fun CarryObjectWindow(
+    obj: WorldObject,
+    index: Int,
+    panelStore: PanelStore,
+    boundsPx: IntSize,
+    state: RuntimeState,
+    inputs: CarryInputs,
+) {
+    FloatingWindow(
+        panelId = obj.id,
+        store = panelStore,
+        boundsPx = boundsPx,
+        defaultX = 24.dp + (index * 18).dp,
+        defaultY = 320.dp + (index * 18).dp,
+        defaultWidth = 300.dp,
+        defaultHeight = 220.dp,
+        closable = true,
+        onClosed = { inputs.onClose(obj.id) },
+        canGoBack = state.navigationById[obj.id]?.hasHistory == true,
+        onBack = { inputs.onBack(obj.id) },
+        objectContent = state.objectContent,
+        header = { _, _ -> CarryObjectHeaderTitle(obj, state) },
+        body = { CarryObjectBodyContent(obj, state, inputs) },
+    )
+}
+
+/**
+ * Carry on the Android XR headset, built from real Compose-for-XR Subspace/SpatialPanel entities
+ * instead of one PanelEntity hand-rolled with a per-frame setPose loop (ArCorePassthrough.kt's
+ * old ArCoreSpace carry-hosting code, removed). That approach fought the platform on three
+ * fronts, each confirmed live on a real XREAL Aura, and each corrected by matching how
+ * web.elonn.local already solves the identical problem rather than inventing a new model:
+ * 1. Its one oversized shared canvas (2.4x1.35m) made Entry's content sit outside the visible
+ *    render area even though the hosting panel itself was centered correctly.
+ * 2. Hand-computing a head-lock pose every frame, even after fixing it to stay level, is
+ *    reinventing what Subspace's `follow = FollowTarget.ArDevice(...)` already provides as a
+ *    documented, opted-in feature (developer.android.com/develop/xr/jetpack-xr-sdk/
+ *    subspace-follow-target) -- including [FollowBehavior] (soft/tight/static) and
+ *    [TrackedDimensions] (exactly the level-vs-full-rotation choice) as first-class parameters.
+ * 3. One window is ONE SpatialPanel, not two. Two earlier wrong turns here: (a) a single panel
+ *    whose declared height toggled between two fixed values on collapse recentered around its
+ *    own pose, visibly relocating the header every time "Hide" was pressed; (b) splitting header
+ *    and body into two independently [movable]/[resizable] Entities fixed that, but broke moving
+ *    the window at all -- confirmed live, "neither the header or the body drag." web.elonn.local
+ *    (web-renderer.js's floatingPanel/updateFloatingPanelChrome) already has the real answer: one
+ *    draggable/resizable element per window, header and body as plain children inside it, and
+ *    collapsing clears the explicit height entirely (not a second fixed value) so the element
+ *    naturally shrinks to its own header's measured size. [SpatialFloatingWindow] is that, ported
+ *    to Compose for XR: the hosting [SpatialPanel] below never declares a `.height()` at all, so
+ *    there is never a size TRANSITION to recenter around, collapsed or not -- its own doc has the
+ *    full story.
+ *
+ * Entry is the one window that must always exist (layout.md), so only it head-locks: a soft,
+ * yaw-and-position-only follow [Subspace] (rotation tracked only in yaw, matching Space markers'
+ * own horizontalForward-only convention in ArCorePassthrough.kt, so Carry and Space agree on what
+ * "facing the member" means). Every opened Carry Object gets its own ordinary (non-following)
+ * [Subspace] instead, offset so new windows don't all stack on the same spot: once placed, each
+ * stays where the member leaves it, like any other spatial window.
+ */
+@OptIn(ExperimentalFollowingSubspaceApi::class)
+@Composable
+internal fun SpatialCarryLayer(inputs: CarryInputs) {
+    val state = inputs.state
+    val context = LocalContext.current
+    val panelStore = remember { PanelStore(context) }
+    val carryObjects = state.carry.objectIds.mapNotNull { state.objectsById[it] }
+
+    Subspace(
+        follow = FollowTarget.ArDevice(
+            behavior = FollowBehavior.soft(),
+            dimensions = TrackedDimensions(
+                isTranslationXTracked = true,
+                isTranslationYTracked = true,
+                isTranslationZTracked = true,
+                isRotationXTracked = false,
+                isRotationYTracked = true,
+                isRotationZTracked = false,
+            ),
+        ),
+    ) {
+        // Hoisted here, not inside EntryHeaderContent/EntryBodyContent: Clear (header) and the
+        // search field (body) must agree on the same query even though they're composed from two
+        // different call sites (this one and the phone's EntryResultsWindow).
+        var query by remember { mutableStateOf("") }
+
+        SpatialPanel(
+            // No .height() -- see this function's own doc and SpatialFloatingWindow's for why.
+            modifier = SubspaceModifier.width(EntryWidth).movable().resizable(),
+        ) {
+            SpatialFloatingWindow(
+                panelId = "entry",
+                store = panelStore,
+                closable = false,
+                // A completed search should never sit hidden behind an already-collapsed pane --
+                // expand every time a world.compose search finishes (success or failure; a
+                // failure still has a status message worth surfacing).
+                expandOnChangeOf = if (inputs.resultsPaneChangedCount > 0) inputs.resultsPaneChangedCount else null,
+                header = { collapsed, toggleCollapsed ->
+                    EntryHeaderContent(state, state.findings, collapsed, toggleCollapsed, query, { query = it }, inputs.onClearResults)
+                },
+                body = {
+                    EntryBodyContent(
+                        state, state.findings, inputs.isBusy, query, { query = it }, inputs.onSelect, inputs.onSubmitFind,
+                        listModifier = Modifier.height(EntryFindingsListHeight).fillMaxWidth(),
+                    )
+                },
+            )
+        }
+    }
+
+    // Each is its own independent Subspace: a Subspace never inherits another's position,
+    // orientation, or scale, which is exactly right here -- these windows are not meant to move
+    // together, only Entry's follow behavior is shared across them.
+    carryObjects.forEachIndexed { index, obj ->
+        key(obj.id) {
+            Subspace(
+                modifier = SubspaceModifier.offset(x = (index * 40).dp, z = (index * -40).dp),
+            ) {
+                SpatialPanel(
+                    modifier = SubspaceModifier.width(ObjectWidth).movable().resizable(),
+                ) {
+                    SpatialFloatingWindow(
+                        panelId = obj.id,
+                        store = panelStore,
+                        closable = true,
+                        onClosed = { inputs.onClose(obj.id) },
+                        canGoBack = state.navigationById[obj.id]?.hasHistory == true,
+                        onBack = { inputs.onBack(obj.id) },
+                        objectContent = state.objectContent,
+                        header = { _, _ -> CarryObjectHeaderTitle(obj, state) },
+                        body = { CarryObjectBodyContent(obj, state, inputs, modifier = Modifier.height(ObjectBodyContentHeight)) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val EntryWidth = 420.dp
+private val EntryFindingsListHeight = 320.dp
+private val ObjectWidth = 360.dp
+private val ObjectBodyContentHeight = 240.dp
 
 /**
  * Entry and the Results pane as one window (layout.md, terminology/window.md).
@@ -733,78 +912,119 @@ private fun EntryResultsWindow(
         // status message worth surfacing), never on some other unrelated recomposition.
         expandOnChangeOf = if (resultsPaneChangedCount > 0) resultsPaneChangedCount else null,
         header = { collapsed, toggleCollapsed ->
-            Text(state.findContent.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            if (findings.isNotEmpty()) {
-                // web.elonn.local's clearResults() resets the typed query alongside emptying the
-                // Results pane (queryInput.value = '') -- this button, unlike Go
-                // (constraint.androidxr_go_never_clears_query_20260927, which is specific to
-                // submitting a search), is expected to clear the box.
-                TextButton(onClick = {
-                    query = ""
-                    onClearResults()
-                }) { Text(state.findContent.clearLabel) }
-            }
-            TextButton(onClick = toggleCollapsed) { Text(if (collapsed) "Show" else "Hide") }
+            EntryHeaderContent(state, findings, collapsed, toggleCollapsed, query, { query = it }, onClearResults)
         },
         body = {
-            // dataset.md: World resolves one status (severity + message) per
-            // Dataset; the Runtime renders exactly that, not its own derived
-            // error text. Shown here, in Entry's own window, rather than as
-            // separate standalone chrome.
-            if (state.status.severity != "ok" && state.status.message.isNotBlank()) {
-                Text(
-                    state.status.message,
-                    color = if (state.status.severity == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            // The Results list takes whatever space is left above Entry, which
-            // sits at the bottom of this window, chat-input style (matches
-            // web.elonn.local's Entry-at-bottom change, record
-            // next_step.androidxr_discovery_thread_rendering_plan_20261014c
-            // step 2) -- a fresh result appends at the end, next to where Entry
-            // already is, instead of up top out of view.
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (findings.isEmpty()) {
-                    Text("No results yet.", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(ElonnSpacing.xs),
-                    ) {
-                        // dataset.findings interleaves collection- and object-kind entries, oldest
-                        // first (web.elonn.local's findingsView) -- rendering object-kind only, as
-                        // this once did, silently drops every collection result (e.g. Maps'
-                        // maps.reverse answer to a Discovery-thread query like "where am I").
-                        items(findings) { entry ->
-                            when (entry.kind) {
-                                "object" -> state.objectsById[entry.id]?.let { ObjectRow(it, state, onSelect) }
-                                "collection" -> state.collectionsById[entry.id]?.let { CollectionFinding(it, state, onSelect) }
-                            }
-                        }
+            EntryBodyContent(state, findings, isBusy, query, { query = it }, onSelect, onSubmitFind)
+        },
+    )
+}
+
+/**
+ * Entry's header row content, shared between the phone's [EntryResultsWindow] (one combined
+ * [FloatingWindow]) and the headset's [SpatialCarryLayer] (its own [SpatialWindowHeader], a
+ * separate Entity from the body -- see that composable's doc for why). `query`/`onQueryChange`
+ * are hoisted to whichever caller owns them, since Clear (here) and the search field (in
+ * [EntryBodyContent]) must agree on the same value even when header and body are two different
+ * panels with no shared parent composable of their own.
+ */
+@Composable
+private fun RowScope.EntryHeaderContent(
+    state: RuntimeState,
+    findings: List<FindingEntry>,
+    collapsed: Boolean,
+    toggleCollapsed: () -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClearResults: () -> Unit,
+) {
+    Text(state.findContent.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+    if (findings.isNotEmpty()) {
+        // web.elonn.local's clearResults() resets the typed query alongside emptying the
+        // Results pane (queryInput.value = '') -- this button, unlike Go
+        // (constraint.androidxr_go_never_clears_query_20260927, which is specific to
+        // submitting a search), is expected to clear the box.
+        TextButton(onClick = {
+            onQueryChange("")
+            onClearResults()
+        }) { Text(state.findContent.clearLabel) }
+    }
+    TextButton(onClick = toggleCollapsed) { Text(if (collapsed) "Show" else "Hide") }
+}
+
+/**
+ * Entry's body content -- see [EntryHeaderContent]'s doc for why `query` is hoisted, not local,
+ * and [CarryObjectBodyContent]'s doc for why `listModifier` defaults to `weight(1f)` (phone's
+ * FloatingWindow has a fixed-height parent) but the headset passes an explicit height instead
+ * (SpatialFloatingWindow has none).
+ */
+@Composable
+private fun ColumnScope.EntryBodyContent(
+    state: RuntimeState,
+    findings: List<FindingEntry>,
+    isBusy: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSelect: (String) -> Unit,
+    onSubmitFind: (String) -> Unit,
+    listModifier: Modifier = Modifier.weight(1f).fillMaxWidth(),
+) {
+    // dataset.md: World resolves one status (severity + message) per
+    // Dataset; the Runtime renders exactly that, not its own derived
+    // error text. Shown here, in Entry's own window, rather than as
+    // separate standalone chrome.
+    if (state.status.severity != "ok" && state.status.message.isNotBlank()) {
+        Text(
+            state.status.message,
+            color = if (state.status.severity == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+    }
+    // The Results list takes whatever space is left above Entry, which
+    // sits at the bottom of this window, chat-input style (matches
+    // web.elonn.local's Entry-at-bottom change, record
+    // next_step.androidxr_discovery_thread_rendering_plan_20261014c
+    // step 2) -- a fresh result appends at the end, next to where Entry
+    // already is, instead of up top out of view.
+    Box(modifier = listModifier) {
+        if (findings.isEmpty()) {
+            Text("No results yet.", style = MaterialTheme.typography.bodyMedium)
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(ElonnSpacing.xs),
+            ) {
+                // dataset.findings interleaves collection- and object-kind entries, oldest
+                // first (web.elonn.local's findingsView) -- rendering object-kind only, as
+                // this once did, silently drops every collection result (e.g. Maps'
+                // maps.reverse answer to a Discovery-thread query like "where am I").
+                items(findings) { entry ->
+                    when (entry.kind) {
+                        "object" -> state.objectsById[entry.id]?.let { ObjectRow(it, state, onSelect) }
+                        "collection" -> state.collectionsById[entry.id]?.let { CollectionFinding(it, state, onSelect) }
                     }
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = ElonnSpacing.xs),
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text(state.findContent.placeholder) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                if (isBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp).padding(start = ElonnSpacing.xs), strokeWidth = 2.dp)
-                } else {
-                    TextButton(onClick = { if (query.isNotBlank()) onSubmitFind(query) }) { Text(state.findContent.searchLabel) }
-                }
-            }
-        },
-    )
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = ElonnSpacing.xs),
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = { Text(state.findContent.placeholder) },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        if (isBusy) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp).padding(start = ElonnSpacing.xs), strokeWidth = 2.dp)
+        } else {
+            TextButton(onClick = { if (query.isNotBlank()) onSubmitFind(query) }) { Text(state.findContent.searchLabel) }
+        }
+    }
 }
 
 /**
