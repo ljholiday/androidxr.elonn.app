@@ -597,10 +597,13 @@ private fun SpaceView(
  * working once in Full Space too (via [SpatialCarryLayer]); Entry just stops head-locking there,
  * since Home Space already covers "always present" (see [SpatialCarryLayer]'s own doc).
  *
- * The toggle button below is a plain 2D Compose overlay, not Subspace/SpatialPanel content --
- * the Activity's own default Main Panel renders ordinary 2D UI in both spaces, so one button
- * here works regardless of which space is currently active, with no spatial hosting of its own
- * to reason about.
+ * The Home/Full Space switch itself is wired into Entry's own header (see [SpaceToggle]'s doc) --
+ * not a floating overlay on the Activity's own default 2D panel, which was tried first and
+ * confirmed live as a real mistake: Home Space renders that panel as a bounded, findable window,
+ * but Full Space gives it no comparable obvious position at all, so the member could not find
+ * their way back ("The 'show nearby' button was in the corner of the app window. We are not in
+ * an app window now."). Entry's header is the one thing guaranteed to exist and be visible in
+ * both spaces, so the switch lives there instead.
  *
  * Camera/location/scene-understanding/head-tracking permissions are requested only at the
  * moment the member actually asks for Full Space, not before -- nothing about Entry/Findings in
@@ -641,6 +644,28 @@ private fun HeadsetSpaceView(
             return@Box
         }
 
+        val spaceToggle =
+            SpaceToggle(
+                label = when {
+                    inFullSpace -> "Exit nearby"
+                    !permissionGranted -> "Grant access"
+                    else -> "Nearby"
+                },
+                onToggle = {
+                    when {
+                        inFullSpace -> {
+                            currentSession.scene.requestHomeSpace()
+                            inFullSpace = false
+                        }
+                        !permissionGranted -> permissionLauncher.launch(requiredPermissions)
+                        else -> {
+                            currentSession.scene.requestFullSpace()
+                            inFullSpace = true
+                        }
+                    }
+                },
+            )
+
         if (inFullSpace) {
             ArCoreSpace(
                 session = currentSession,
@@ -648,35 +673,10 @@ private fun HeadsetSpaceView(
                 modifier = Modifier.fillMaxSize(),
                 markerContent = markerContent,
                 carry = carry,
-                carryContent = { SpatialCarryLayer(it) },
+                carryContent = { SpatialCarryLayer(it, spaceToggle) },
             )
         } else {
-            CarryLayer(carry)
-        }
-
-        TextButton(
-            onClick = {
-                when {
-                    inFullSpace -> {
-                        currentSession.scene.requestHomeSpace()
-                        inFullSpace = false
-                    }
-                    !permissionGranted -> permissionLauncher.launch(requiredPermissions)
-                    else -> {
-                        currentSession.scene.requestFullSpace()
-                        inFullSpace = true
-                    }
-                }
-            },
-            modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
-        ) {
-            Text(
-                when {
-                    inFullSpace -> "Exit markers view"
-                    !permissionGranted -> "Grant access for nearby markers"
-                    else -> "Show nearby"
-                },
-            )
+            CarryLayer(carry, spaceToggle)
         }
     }
 }
@@ -699,11 +699,22 @@ internal data class CarryInputs(
 )
 
 /**
+ * The Home/Full Space switch, wired into Entry's own header next to Clear and Hide -- not a
+ * floating overlay on the Activity's own default 2D panel, confirmed live as genuinely
+ * unreachable: Home Space renders that panel as a bounded, findable window, but Full Space gives
+ * it no comparable obvious position at all (same category of problem as every other "treat
+ * headset chrome like it's an ordinary screen" mistake this session already undid). Only ever
+ * non-null on the headset (HeadsetSpaceView owns the actual session.scene.request*Space() calls
+ * and permission gating); phone's CarryLayer call site always omits it.
+ */
+internal data class SpaceToggle(val label: String, val onToggle: () -> Unit)
+
+/**
  * The Carry layer: Entry with its Results pane, and every Carry window. Presentation-agnostic:
  * the headset hosts it in a head-locked panel, the phone shows it inline.
  */
 @Composable
-internal fun CarryLayer(inputs: CarryInputs) {
+internal fun CarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = null) {
     val state = inputs.state
     val context = LocalContext.current
     val panelStore = remember { PanelStore(context) }
@@ -737,6 +748,7 @@ internal fun CarryLayer(inputs: CarryInputs) {
                 onSelect = inputs.onSelect,
                 onSubmitFind = inputs.onSubmitFind,
                 onClearResults = inputs.onClearResults,
+                spaceToggle = spaceToggle,
             )
 
             carryObjects.forEachIndexed { index, obj ->
@@ -896,7 +908,7 @@ private fun CarryObjectWindow(
  * these windows are meant to move together.
  */
 @Composable
-internal fun SpatialCarryLayer(inputs: CarryInputs) {
+internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = null) {
     val state = inputs.state
     val context = LocalContext.current
     val panelStore = remember { PanelStore(context) }
@@ -921,7 +933,7 @@ internal fun SpatialCarryLayer(inputs: CarryInputs) {
                 // failure still has a status message worth surfacing).
                 expandOnChangeOf = if (inputs.resultsPaneChangedCount > 0) inputs.resultsPaneChangedCount else null,
                 header = { collapsed, toggleCollapsed ->
-                    EntryHeaderContent(state, state.findings, collapsed, toggleCollapsed, query, { query = it }, inputs.onClearResults)
+                    EntryHeaderContent(state, state.findings, collapsed, toggleCollapsed, query, { query = it }, inputs.onClearResults, spaceToggle)
                 },
                 body = {
                     EntryBodyContent(
@@ -989,6 +1001,7 @@ private fun EntryResultsWindow(
     onSelect: (String) -> Unit,
     onSubmitFind: (String) -> Unit,
     onClearResults: () -> Unit,
+    spaceToggle: SpaceToggle? = null,
 ) {
     var query by remember { mutableStateOf("") }
 
@@ -1006,7 +1019,7 @@ private fun EntryResultsWindow(
         // status message worth surfacing), never on some other unrelated recomposition.
         expandOnChangeOf = if (resultsPaneChangedCount > 0) resultsPaneChangedCount else null,
         header = { collapsed, toggleCollapsed ->
-            EntryHeaderContent(state, findings, collapsed, toggleCollapsed, query, { query = it }, onClearResults)
+            EntryHeaderContent(state, findings, collapsed, toggleCollapsed, query, { query = it }, onClearResults, spaceToggle)
         },
         body = {
             EntryBodyContent(state, findings, isBusy, query, { query = it }, onSelect, onSubmitFind)
@@ -1016,11 +1029,13 @@ private fun EntryResultsWindow(
 
 /**
  * Entry's header row content, shared between the phone's [EntryResultsWindow] (one combined
- * [FloatingWindow]) and the headset's [SpatialCarryLayer] (its own [SpatialWindowHeader], a
- * separate Entity from the body -- see that composable's doc for why). `query`/`onQueryChange`
- * are hoisted to whichever caller owns them, since Clear (here) and the search field (in
- * [EntryBodyContent]) must agree on the same value even when header and body are two different
- * panels with no shared parent composable of their own.
+ * [FloatingWindow]) and the headset's [SpatialCarryLayer] (its own [SpatialFloatingWindow]).
+ * `query`/`onQueryChange` are hoisted to whichever caller owns them, since Clear (here) and the
+ * search field (in [EntryBodyContent]) must agree on the same value even when header and body are
+ * composed from two different call sites. `spaceToggle` is [SpaceToggle]'s own doc: wired in here,
+ * next to Clear/Hide, not as a separate floating control -- confirmed live as the only place on
+ * the headset that is reliably findable in both Home and Full Space, since this header always
+ * exists in both.
  */
 @Composable
 private fun RowScope.EntryHeaderContent(
@@ -1031,6 +1046,7 @@ private fun RowScope.EntryHeaderContent(
     query: String,
     onQueryChange: (String) -> Unit,
     onClearResults: () -> Unit,
+    spaceToggle: SpaceToggle? = null,
 ) {
     Text(state.findContent.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
     if (findings.isNotEmpty()) {
@@ -1044,6 +1060,9 @@ private fun RowScope.EntryHeaderContent(
         }) { Text(state.findContent.clearLabel) }
     }
     TextButton(onClick = toggleCollapsed) { Text(if (collapsed) "Show" else "Hide") }
+    if (spaceToggle != null) {
+        TextButton(onClick = spaceToggle.onToggle) { Text(spaceToggle.label) }
+    }
 }
 
 /**
