@@ -7,8 +7,11 @@
     <!-- Required by androidx.xr.arcore's Anchor.create/load/persist (Jetpack XR's ARCore,
          not classic ARCore). See developer.android.com/develop/xr/jetpack-xr-sdk/arcore/anchors. -->
     <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_COARSE" />
-    <!-- Required by androidx.xr.compose's FollowTarget.ArDevice (Subspace's head-locked follow
-         API): without it, start$compose cannot read the device's tracked pose. -->
+    <!-- Space markers read the device's tracked pose every frame (androidx.xr.arcore.ArDevice,
+         ArCorePassthrough.kt's PlacedMarker.faceToward), kept even though Entry no longer uses
+         Subspace's FollowTarget.ArDevice (dropped; Home Space covers that job now, see
+         MainActivity.kt's SpaceView), since this is a different ArDevice class and its own
+         permission need, if any, is unconfirmed either way; harmless to keep requesting. -->
     <uses-permission android:name="android.permission.HEAD_TRACKING" />
     <uses-feature android:name="android.hardware.camera" android:required="true" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
@@ -36,14 +39,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Without this, spatial content (PanelEntity/AnchorSpace) never renders at all.
-                 Confirmed live: creation succeeded with zero errors, but nothing appeared,
-                 because Home Space confines an app to a single flat 2D panel with no spatial
-                 rendering period. MANAGED lets the app call Scene.requestFullSpace() itself
-                 (see ArCorePassthrough.kt) rather than always launching directly into Full Space. -->
+            <!-- Starts in Home Space: Entry/Findings genuinely coexist with whatever else the
+                 member is running (a real platform mode, not something this app can fake), with
+                 native system chrome (Follow/expand/minimize/close) for free. Full Space, the
+                 only mode spatial content (PanelEntity/AnchorSpace) renders in at all (confirmed
+                 live: creation succeeded with zero errors, but nothing appeared in Home Space),
+                 is entered on request (session.scene.requestFullSpace(), see MainActivity.kt's
+                 SpaceView) when the member asks to see nearby markers, not automatically on
+                 launch. HOME_SPACE still lets the app request Full Space itself, same as
+                 FULL_SPACE_MANAGED let it request Home Space; confirmed against the real
+                 ManifestProperty constants in androidx.xr.runtime:runtime-manifest, not guessed. -->
             <property
                 android:name="android.window.PROPERTY_XR_ACTIVITY_START_MODE"
-                android:value="XR_ACTIVITY_START_MODE_FULL_SPACE_MANAGED" />
+                android:value="XR_ACTIVITY_START_MODE_HOME_SPACE" />
         </activity>
 
     </application>

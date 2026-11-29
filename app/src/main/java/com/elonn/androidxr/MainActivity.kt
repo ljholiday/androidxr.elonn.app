@@ -84,18 +84,19 @@ import com.elonn.androidxr.core.WorldResource
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import androidx.xr.compose.spatial.ExperimentalFollowingSubspaceApi
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialPanel
-import androidx.xr.compose.subspace.animation.follow.FollowBehavior
-import androidx.xr.compose.subspace.animation.follow.FollowTarget
-import androidx.xr.compose.subspace.animation.follow.TrackedDimensions
 import androidx.xr.compose.subspace.layout.SubspaceModifier
 import androidx.xr.compose.subspace.layout.height
 import androidx.xr.compose.subspace.layout.movable
 import androidx.xr.compose.subspace.layout.offset
 import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.width
+import androidx.xr.runtime.Session
+import androidx.xr.scenecore.scene
+import com.elonn.androidxr.core.createXrSession
 
 /**
  * The native Android XR runtime spike (decision.native_android_xr_candidate_runtime_20260924,
@@ -545,20 +546,14 @@ private fun SpaceView(
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Headset: real Jetpack XR markers through SceneCore, with Carry built from real
-        // Compose-for-XR Subspace/SpatialPanel entities (SpatialCarryLayer) -- each window its own
-        // independently movable/resizable spatial panel, Entry head-locked via FollowTarget.
-        // Phone: classic ARCore camera passthrough, with Carry inline (CarryLayer). Both render the
-        // same markers through markerContent; Carry's actual window/header/body content is shared
-        // between the two (FloatingWindow's nativeMoveResize flag), only its hosting differs.
+        // Headset: starts in Home Space (see HeadsetSpaceView's own doc) -- Full Space, markers,
+        // and Carry's Subspace/SpatialPanel hosting only exist once the member asks for them.
+        // Phone: classic ARCore camera passthrough, with Carry inline (CarryLayer), unchanged.
+        // Both render the same markers through markerContent; Carry's actual window/header/body
+        // content is shared between every hosting (CarryLayer/FloatingWindow for phone and Home
+        // Space, SpatialCarryLayer/SpatialFloatingWindow for Full Space), only hosting differs.
         if (usesSpatialSpacePresentation(LocalContext.current)) {
-            ArCoreSpace(
-                spaceObjects = spaceObjects,
-                modifier = Modifier.fillMaxSize(),
-                markerContent = markerContent,
-                carry = carry,
-                carryContent = { SpatialCarryLayer(it) },
-            )
+            HeadsetSpaceView(spaceObjects = spaceObjects, markerContent = markerContent, carry = carry)
         } else {
             ClassicArCoreSpace(
                 spaceObjects = spaceObjects,
@@ -566,6 +561,105 @@ private fun SpaceView(
                 markerContent = markerContent,
             )
             CarryLayer(carry)
+        }
+    }
+}
+
+/**
+ * The headset Runtime's own split, decided here rather than in ArCorePassthrough.kt or
+ * SpatialCarryLayer: Home Space by default (manifest), where Entry/Findings render as an
+ * ordinary flat window -- [CarryLayer], the exact same composable the phone uses -- genuinely
+ * coexisting with whatever else the member is running, with real native system chrome
+ * (Follow/expand/minimize/close) that this app does not draw itself (confirmed live: a Chrome
+ * window gets the identical toolbar). Full Space, the only mode Space markers (real-world-
+ * anchored SceneCore content) can render in at all (confirmed live: entity creation succeeds
+ * with zero errors in Home Space, but nothing appears, until Full Space is requested), is
+ * entered only when the member asks to see them -- `session.scene.requestFullSpace()`/
+ * `requestHomeSpace()`, the same member-triggered transition Google's own `SpaceToggleButton`
+ * pattern uses. This is additive, not a swap: Entry/Findings/opened Carry Object windows keep
+ * working once in Full Space too (via [SpatialCarryLayer]); Entry just stops head-locking there,
+ * since Home Space already covers "always present" (see [SpatialCarryLayer]'s own doc).
+ *
+ * The toggle button below is a plain 2D Compose overlay, not Subspace/SpatialPanel content --
+ * the Activity's own default Main Panel renders ordinary 2D UI in both spaces, so one button
+ * here works regardless of which space is currently active, with no spatial hosting of its own
+ * to reason about.
+ *
+ * Camera/location/scene-understanding/head-tracking permissions are requested only at the
+ * moment the member actually asks for Full Space, not before -- nothing about Entry/Findings in
+ * Home Space needs them.
+ */
+@Composable
+private fun HeadsetSpaceView(
+    spaceObjects: List<WorldObject>,
+    markerContent: @Composable (WorldObject, Double, Modifier) -> Unit,
+    carry: CarryInputs,
+) {
+    val context = LocalContext.current
+    val activity = context as ComponentActivity
+
+    var session by remember { mutableStateOf<Session?>(null) }
+    var inFullSpace by remember { mutableStateOf(false) }
+    var permissionGranted by remember { mutableStateOf(hasSpacePermissions(context)) }
+    val permissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions(),
+        ) { _ -> permissionGranted = hasSpacePermissions(context) }
+    val requiredPermissions =
+        arrayOf(
+            android.Manifest.permission.CAMERA,
+            android.Manifest.permission.ACCESS_FINE_LOCATION,
+            "android.permission.SCENE_UNDERSTANDING_COARSE",
+            "android.permission.HEAD_TRACKING",
+        )
+
+    LaunchedEffect(Unit) {
+        session = createXrSession(activity)
+    }
+
+    val currentSession = session
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (currentSession == null) {
+            Text("Starting XR session...", modifier = Modifier.padding(16.dp))
+            return@Box
+        }
+
+        if (inFullSpace) {
+            ArCoreSpace(
+                session = currentSession,
+                spaceObjects = spaceObjects,
+                modifier = Modifier.fillMaxSize(),
+                markerContent = markerContent,
+                carry = carry,
+                carryContent = { SpatialCarryLayer(it) },
+            )
+        } else {
+            CarryLayer(carry)
+        }
+
+        TextButton(
+            onClick = {
+                when {
+                    inFullSpace -> {
+                        currentSession.scene.requestHomeSpace()
+                        inFullSpace = false
+                    }
+                    !permissionGranted -> permissionLauncher.launch(requiredPermissions)
+                    else -> {
+                        currentSession.scene.requestFullSpace()
+                        inFullSpace = true
+                    }
+                }
+            },
+            modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+        ) {
+            Text(
+                when {
+                    inFullSpace -> "Exit markers view"
+                    !permissionGranted -> "Grant access for nearby markers"
+                    else -> "Show nearby"
+                },
+            )
         }
     }
 }
@@ -753,19 +847,16 @@ private fun CarryObjectWindow(
 }
 
 /**
- * Carry on the Android XR headset, built from real Compose-for-XR Subspace/SpatialPanel entities
- * instead of one PanelEntity hand-rolled with a per-frame setPose loop (ArCorePassthrough.kt's
- * old ArCoreSpace carry-hosting code, removed). That approach fought the platform on three
- * fronts, each confirmed live on a real XREAL Aura, and each corrected by matching how
- * web.elonn.local already solves the identical problem rather than inventing a new model:
+ * Carry while Full Space is active (SpaceView decides when that is -- Full Space is now
+ * member-requested, not automatic on launch; see SpaceView's own doc), built from real
+ * Compose-for-XR Subspace/SpatialPanel entities instead of one PanelEntity hand-rolled with a
+ * per-frame setPose loop (ArCorePassthrough.kt's old ArCoreSpace carry-hosting code, removed).
+ * That approach fought the platform on several fronts, each confirmed live on a real XREAL Aura,
+ * each corrected by matching how web.elonn.local already solves the identical problem rather than
+ * inventing a new model:
  * 1. Its one oversized shared canvas (2.4x1.35m) made Entry's content sit outside the visible
  *    render area even though the hosting panel itself was centered correctly.
- * 2. Hand-computing a head-lock pose every frame, even after fixing it to stay level, is
- *    reinventing what Subspace's `follow = FollowTarget.ArDevice(...)` already provides as a
- *    documented, opted-in feature (developer.android.com/develop/xr/jetpack-xr-sdk/
- *    subspace-follow-target) -- including [FollowBehavior] (soft/tight/static) and
- *    [TrackedDimensions] (exactly the level-vs-full-rotation choice) as first-class parameters.
- * 3. One window is ONE SpatialPanel, not two. Two earlier wrong turns here: (a) a single panel
+ * 2. One window is ONE SpatialPanel, not two. Two earlier wrong turns here: (a) a single panel
  *    whose declared height toggled between two fixed values on collapse recentered around its
  *    own pose, visibly relocating the header every time "Hide" was pressed; (b) splitting header
  *    and body into two independently [movable]/[resizable] Entities fixed that, but broke moving
@@ -777,15 +868,16 @@ private fun CarryObjectWindow(
  *    to Compose for XR: the hosting [SpatialPanel] below never declares a `.height()` at all, so
  *    there is never a size TRANSITION to recenter around, collapsed or not -- its own doc has the
  *    full story.
+ * 3. Entry doesn't head-lock here either, even though it briefly did (`Subspace(follow =
+ *    FollowTarget.ArDevice(...))`, since removed): that was built to make Entry an
+ *    always-present companion, which is now Home Space's job (SpaceView). Once the member is
+ *    already in Full Space asking to see markers, Entry is just another ordinary Carry window --
+ *    movable/resizable like any opened Object, placed once and left where the member puts it.
  *
- * Entry is the one window that must always exist (layout.md), so only it head-locks: a soft,
- * yaw-and-position-only follow [Subspace] (rotation tracked only in yaw, matching Space markers'
- * own horizontalForward-only convention in ArCorePassthrough.kt, so Carry and Space agree on what
- * "facing the member" means). Every opened Carry Object gets its own ordinary (non-following)
- * [Subspace] instead, offset so new windows don't all stack on the same spot: once placed, each
- * stays where the member leaves it, like any other spatial window.
+ * Every Carry window -- Entry included -- gets its own independent [Subspace]: a Subspace never
+ * inherits another's position, orientation, or scale, which is exactly right here, since none of
+ * these windows are meant to move together.
  */
-@OptIn(ExperimentalFollowingSubspaceApi::class)
 @Composable
 internal fun SpatialCarryLayer(inputs: CarryInputs) {
     val state = inputs.state
@@ -793,24 +885,12 @@ internal fun SpatialCarryLayer(inputs: CarryInputs) {
     val panelStore = remember { PanelStore(context) }
     val carryObjects = state.carry.objectIds.mapNotNull { state.objectsById[it] }
 
-    Subspace(
-        follow = FollowTarget.ArDevice(
-            behavior = FollowBehavior.soft(),
-            dimensions = TrackedDimensions(
-                isTranslationXTracked = true,
-                isTranslationYTracked = true,
-                isTranslationZTracked = true,
-                isRotationXTracked = false,
-                isRotationYTracked = true,
-                isRotationZTracked = false,
-            ),
-        ),
-    ) {
-        // Hoisted here, not inside EntryHeaderContent/EntryBodyContent: Clear (header) and the
-        // search field (body) must agree on the same query even though they're composed from two
-        // different call sites (this one and the phone's EntryResultsWindow).
-        var query by remember { mutableStateOf("") }
+    // Hoisted here, not inside EntryHeaderContent/EntryBodyContent: Clear (header) and the
+    // search field (body) must agree on the same query even though they're composed from two
+    // different call sites (this one and the phone's EntryResultsWindow).
+    var query by remember { mutableStateOf("") }
 
+    Subspace {
         SpatialPanel(
             // No .height() -- see this function's own doc and SpatialFloatingWindow's for why.
             modifier = SubspaceModifier.width(EntryWidth).movable().resizable(),
@@ -836,9 +916,6 @@ internal fun SpatialCarryLayer(inputs: CarryInputs) {
         }
     }
 
-    // Each is its own independent Subspace: a Subspace never inherits another's position,
-    // orientation, or scale, which is exactly right here -- these windows are not meant to move
-    // together, only Entry's follow behavior is shared across them.
     carryObjects.forEachIndexed { index, obj ->
         key(obj.id) {
             Subspace(

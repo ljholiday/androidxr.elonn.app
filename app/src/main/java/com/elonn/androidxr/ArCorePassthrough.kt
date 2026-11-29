@@ -2,10 +2,9 @@ package com.elonn.androidxr
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -34,10 +32,9 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.AnchorSpace
 import androidx.xr.scenecore.PanelEntity
-import androidx.xr.scenecore.scene
 import com.elonn.androidxr.core.Geo
+import com.elonn.androidxr.core.PanelStore
 import com.elonn.androidxr.core.WorldObject
-import com.elonn.androidxr.core.createXrSession
 import kotlinx.coroutines.delay
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -52,10 +49,13 @@ import kotlin.math.sqrt
  *
  *   Session (createXrSession, DeviceTrackingMode.SPATIAL) -> real-world Pose computed from GPS
  *   bearing/distance -> Anchor.create -> AnchorSpace.create -> PanelEntity.create(parent =
- *   anchorSpace), with Full Space requested (Session.scene.requestFullSpace()) so spatial content
- *   actually composites at all -- Home Space confines an app to a single flat 2D panel and
- *   renders no spatial content whatsoever, confirmed live (entities created with zero errors,
- *   nothing appeared, until Full Space was requested).
+ *   anchorSpace). Home Space confines an app to a single flat 2D panel and renders no spatial
+ *   content whatsoever, confirmed live (entities created with zero errors, nothing appeared,
+ *   until Full Space was requested) -- so this composable is only ever mounted once Full Space
+ *   is already active. Requesting Full Space itself, and creating the session this needs, both
+ *   now happen one level up in SpaceView: Full Space is member-requested (a "show me nearby"
+ *   action), not automatic on launch (see SpaceView's own doc) -- placing an unrequested marker
+ *   has no member to ask permission from before this composable would otherwise exist.
  *
  * No GLSurfaceView, no manual OpenGL, no per-frame Session.update() call anywhere here --
  * SceneCore owns rendering. See ArCoreCameraBridge.kt's createXrSession doc for why that
@@ -74,86 +74,31 @@ import kotlin.math.sqrt
  */
 @Composable
 internal fun ArCoreSpace(
+    session: Session,
     spaceObjects: List<WorldObject>,
     modifier: Modifier = Modifier,
     markerContent: @Composable (obj: WorldObject, distanceMeters: Double, modifier: Modifier) -> Unit,
     carry: CarryInputs,
     carryContent: @Composable (CarryInputs) -> Unit,
 ) {
-    val context = LocalContext.current
-    val activity = context as ComponentActivity
-
-    var permissionGranted by remember { mutableStateOf(hasSpacePermissions(context)) }
-    val permissionLauncher =
-        androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
-        ) { _ -> permissionGranted = hasSpacePermissions(context) }
-    val requiredPermissions =
-        arrayOf(
-            android.Manifest.permission.CAMERA,
-            android.Manifest.permission.ACCESS_FINE_LOCATION,
-            // Not yet exposed as an android.Manifest.permission constant at this compileSdk --
-            // confirmed via a real compiler error, not a guess. Literal string per
-            // developer.android.com/develop/xr/jetpack-xr-sdk/arcore/anchors.
-            "android.permission.SCENE_UNDERSTANDING_COARSE",
-            // Required by Subspace's FollowTarget.ArDevice (Carry's head-locked panel). Same
-            // not-yet-a-typed-constant situation as SCENE_UNDERSTANDING_COARSE above, and
-            // deliberately NOT added to hasSpacePermissions' gate for the same reason: an
-            // XR-only permission an ordinary phone's OS has no grant UI for must never
-            // permanently block Space.
-            "android.permission.HEAD_TRACKING",
-        )
-    LaunchedEffect(Unit) {
-        if (!permissionGranted) permissionLauncher.launch(requiredPermissions)
-    }
-
-    if (!permissionGranted) {
-        Box(modifier = modifier) {
-            Column(modifier = Modifier.align(Alignment.Center).padding(24.dp)) {
-                Text(
-                    "Space needs camera, location, and scene access to place markers around you.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Button(
-                    onClick = { permissionLauncher.launch(requiredPermissions) },
-                    modifier = Modifier.padding(top = 12.dp),
-                ) { Text("Grant access") }
-            }
-        }
-        return
-    }
-
-    var session by remember { mutableStateOf<Session?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        val created = createXrSession(activity)
-        if (created == null) {
-            error = "Could not create an XR session on this device/emulator."
-        } else {
-            // Home Space confines an app to a single flat 2D panel -- spatial content
-            // (PanelEntity/AnchorSpace) never renders at all until Full Space is requested,
-            // confirmed live: entity creation succeeded with zero errors, but nothing appeared,
-            // until this call was added. Requires the manifest's
-            // PROPERTY_XR_ACTIVITY_START_MODE=XR_ACTIVITY_START_MODE_FULL_SPACE_MANAGED
-            // (AndroidManifest.xml) to be allowed to call this itself.
-            created.scene.requestFullSpace()
-            session = created
-        }
-    }
-
+    val activity = LocalContext.current as ComponentActivity
+    val panelStore = remember { PanelStore(activity) }
     val location by rememberDeviceLocation()
     val headingDegrees by rememberDeviceHeading()
     val markersByObjectId = remember { mutableMapOf<String, PlacedMarker>() }
+    // Closing a marker's chrome is local-only (Runtime presentation, no World call -- a Space
+    // marker isn't an "opened" Carry Object with its own close semantics) -- so dismissal is
+    // just a Runtime-side exclusion list, re-checked every reconcile pass same as any other
+    // filter, not Dataset state.
+    var dismissedMarkerIds by remember { mutableStateOf(setOf<String>()) }
 
     // The only place GPS/compass math runs: whenever the Space object set or the member's
     // location changes, reconcile which objects have a real Anchor+panel yet. Existing markers
     // are left completely untouched -- their pose is the Anchor's own tracked pose from here on.
-    LaunchedEffect(session, spaceObjects, location?.latitude, location?.longitude) {
-        val currentSession = session ?: return@LaunchedEffect
+    LaunchedEffect(session, spaceObjects, location?.latitude, location?.longitude, dismissedMarkerIds) {
         val fix = location ?: return@LaunchedEffect
 
-        val withLocation = spaceObjects.filter { it.location != null }
+        val withLocation = spaceObjects.filter { it.location != null && it.id !in dismissedMarkerIds }
         val wantedIds = withLocation.map { it.id }.toSet()
 
         val staleIds = markersByObjectId.keys - wantedIds
@@ -166,7 +111,10 @@ internal fun ArCoreSpace(
             val loc = obj.location ?: continue
             val bearing = Geo.bearingDegrees(fix.latitude, fix.longitude, loc.first, loc.second)
             val distance = Geo.distanceMeters(fix.latitude, fix.longitude, loc.first, loc.second)
-            val marker = placeMarker(currentSession, activity, obj, distance, bearing, headingDegrees, markerContent)
+            val marker = placeMarker(
+                session, activity, panelStore, obj, distance, bearing, headingDegrees, markerContent,
+                onDismiss = { dismissedMarkerIds = dismissedMarkerIds + obj.id },
+            )
             if (marker != null) markersByObjectId[obj.id] = marker
         }
     }
@@ -174,10 +122,9 @@ internal fun ArCoreSpace(
     // Space markers stay where their anchors put them and turn toward the member every frame --
     // unrelated to Carry's own hosting below, which no longer shares this loop.
     LaunchedEffect(session) {
-        val currentSession = session ?: return@LaunchedEffect
         while (true) {
             withFrameNanos {
-                val devicePosition = ArDevice.getInstance(currentSession).state.value.devicePose.translation
+                val devicePosition = ArDevice.getInstance(session).state.value.devicePose.translation
                 for (marker in markersByObjectId.values) marker.faceToward(devicePosition)
             }
         }
@@ -189,19 +136,15 @@ internal fun ArCoreSpace(
     // it). Subspace/SpatialPanel need the session via LocalSession, which nothing upstream
     // provides here since this app creates its own XR session rather than using a standard XR
     // activity entry point.
-    session?.let { currentSession ->
-        androidx.compose.runtime.CompositionLocalProvider(
-            androidx.xr.compose.platform.LocalSession provides currentSession,
-        ) {
-            carryContent(carry)
-        }
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.xr.compose.platform.LocalSession provides session,
+    ) {
+        carryContent(carry)
     }
 
     Box(modifier = modifier) {
-        when {
-            error != null -> Text(error ?: "", modifier = Modifier.padding(16.dp))
-            session == null -> Text("Starting XR session...", modifier = Modifier.padding(16.dp))
-            location == null -> Text("Waiting for a GPS fix...", modifier = Modifier.padding(16.dp))
+        if (location == null) {
+            Text("Waiting for a GPS fix...", modifier = Modifier.padding(16.dp))
         }
     }
 }
@@ -285,11 +228,13 @@ private class PlacedMarker(
 private suspend fun placeMarker(
     session: Session,
     activity: ComponentActivity,
+    panelStore: PanelStore,
     obj: WorldObject,
     distanceMeters: Double,
     bearingDegrees: Double,
     headingDegrees: Double,
     markerContent: @Composable (obj: WorldObject, distanceMeters: Double, modifier: Modifier) -> Unit,
+    onDismiss: () -> Unit,
 ): PlacedMarker? {
     var attempts = 0
     while (attempts < 20) {
@@ -361,9 +306,30 @@ private suspend fun placeMarker(
                             // This panel is hosted outside the Activity's theme, so it must apply
                             // ElonnTheme itself. Without it the marker falls back to the default
                             // light Material scheme: a white box with dark text.
+                            //
+                            // Deliberately deferred: the marker's own card content (markerContent)
+                            // isn't redesigned here -- only real chrome (title header, Collapse/
+                            // Expand, Close) wraps it, via the same SpatialFloatingWindow Carry
+                            // windows already use. Close is local-only (see ArCoreSpace's
+                            // dismissedMarkerIds doc); Collapse/Expand is that composable's
+                            // existing built-in behavior, free with closable = true.
                             setContent {
                                 ElonnTheme {
-                                    markerContent(obj, distanceMeters, Modifier.fillMaxSize())
+                                    SpatialFloatingWindow(
+                                        panelId = "space-marker-${obj.id}",
+                                        store = panelStore,
+                                        closable = true,
+                                        onClosed = onDismiss,
+                                        header = { _, _ ->
+                                            Text(
+                                                obj.title.ifBlank { "Place" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        },
+                                        body = { markerContent(obj, distanceMeters, Modifier.fillMaxWidth()) },
+                                    )
                                 }
                             }
                         }
