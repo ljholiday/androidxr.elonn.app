@@ -33,6 +33,17 @@ data class WorldCallRequest(
     // which region of originObject to focus. Mirrors unity.elonn.app's WorldCallRequest.Region /
     // web.elonn.local's world-client.js content.region.
     val region: String? = null,
+    // The member's real current position, for "nearby" queries (Maps/Find) to search around --
+    // mirrors unity.elonn.app's WorldCallRequest.Origin/RadiusMeters exactly (same content.origin
+    // {latitude, longitude} + content.radius_meters shape). Confirmed missing live: every call
+    // from this Runtime previously omitted this entirely, so a real "coffee shops nearby" search
+    // came back with a Dataset-level error (World had no origin to search from) even though the
+    // device's own real GPS fix was available the whole time (Space markers already use it,
+    // ArCorePassthrough.kt's rememberDeviceLocation/Geo). Attached by MainActivity.kt's
+    // performCall whenever a location is available, not per call site -- same as Unity.
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radiusMeters: Int? = null,
 )
 
 /**
@@ -70,6 +81,18 @@ class WorldClient(
                 }
                 if (!request.region.isNullOrBlank()) {
                     put("region", request.region)
+                }
+                if (request.latitude != null && request.longitude != null) {
+                    put(
+                        "origin",
+                        JSONObject().apply {
+                            put("latitude", request.latitude)
+                            put("longitude", request.longitude)
+                        },
+                    )
+                }
+                if (request.radiusMeters != null) {
+                    put("radius_meters", request.radiusMeters)
                 }
             })
             put("context", JSONObject().apply {

@@ -45,9 +45,16 @@ fun hasSpacePermissions(context: Context): Boolean =
 fun rememberDeviceLocation(): State<Location?> {
     val context = LocalContext.current
     val locationState = remember { mutableStateOf<Location?>(null) }
+    // Keyed on current permission state, not Unit: this is now called from ElonnApp()'s top
+    // level (MainActivity.kt's performCall, to attach origin/radius to every World call), which
+    // mounts before the member has necessarily granted anything yet -- a Unit key would early-
+    // return once, permanently, and never start listening even after permission is later granted
+    // from HeadsetSpaceView's own gate. Markers (ArCorePassthrough.kt) only ever called this
+    // after permission was already confirmed granted, so this bug never surfaced there.
+    val permissionGranted = hasSpacePermissions(context)
 
-    DisposableEffect(Unit) {
-        if (!hasSpacePermissions(context)) {
+    DisposableEffect(permissionGranted) {
+        if (!permissionGranted) {
             return@DisposableEffect onDispose {}
         }
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager

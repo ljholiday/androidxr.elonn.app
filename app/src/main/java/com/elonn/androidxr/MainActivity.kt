@@ -154,6 +154,9 @@ private sealed interface Screen {
     data class Failed(val message: String) : Screen
 }
 
+/** Matches unity.elonn.app's RuntimeModels.cs default (RadiusMeters = 500); not configurable yet. */
+private const val DefaultRadiusMeters = 500
+
 @Composable
 private fun ElonnApp() {
     val context = LocalContext.current
@@ -163,6 +166,10 @@ private fun ElonnApp() {
     }
     val tokenStore = remember { TokenStore(context) }
     val scope = rememberCoroutineScope()
+    // The member's real current position, attached to every World call below (performCall) --
+    // mirrors unity.elonn.app's ElonnRuntimeApp.PerformCall, which does the same unconditionally
+    // whenever a location is available, not only for calls that look like a "nearby" search.
+    val currentLocation by rememberDeviceLocation()
 
     var screen by remember { mutableStateOf<Screen>(Screen.Loading) }
     var token by remember { mutableStateOf<String?>(null) }
@@ -190,7 +197,17 @@ private fun ElonnApp() {
     suspend fun performCall(currentToken: String, datasetId: String?, threadId: String?, request: WorldCallRequest) {
         isBusy = true
         try {
-            val dataset = world.call(currentToken, datasetId, threadId, request)
+            // Attached here, not per call site -- mirrors unity.elonn.app's ElonnRuntimeApp
+            // .PerformCall exactly, which sets request.Origin/RadiusMeters on every call
+            // whenever a location is available, not just ones that look like a "nearby" search.
+            // This Runtime never did this at all (confirmed live: a real "coffee shops nearby"
+            // search came back with a Dataset-level status error, World having no origin to
+            // search from, even though the device's own GPS fix was available the whole time).
+            val effectiveRequest =
+                currentLocation?.let {
+                    request.copy(latitude = it.latitude, longitude = it.longitude, radiusMeters = DefaultRadiusMeters)
+                } ?: request
+            val dataset = world.call(currentToken, datasetId, threadId, effectiveRequest)
             val state = RuntimeInterpreter.apply(dataset)
             CurrentTheme.value = state.theme
             screen = Screen.Space(state)
