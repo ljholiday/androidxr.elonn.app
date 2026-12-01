@@ -307,8 +307,8 @@ object RuntimeInterpreter {
             if (id.isBlank()) continue
             val content = payload.optJSONObject("content") ?: JSONObject()
             // An Object's Resources are named directly (object.resources, or, on this
-            // platform's Datasets, content.resources) -- not discovered via any
-            // attachment sweep the way Actions are (dataset-parser.js's idsFrom).
+            // platform's Datasets, content.resources), each entry a bare id or an inline
+            // reference object -- same shape web.elonn.local's dataset-parser.js idsFrom() reads.
             val resourceIds = strings(payload.optJSONArray("resources") ?: content.optJSONArray("resources"))
             result[id] = WorldObject(
                 id = id,
@@ -386,9 +386,10 @@ object RuntimeInterpreter {
             if (id.isBlank()) continue
             val content = payload.optJSONObject("content") ?: JSONObject()
             val source = content.optString("href").ifBlank { content.optString("url") }.ifBlank { content.optString("source") }
+            val kind = content.optString("kind").ifBlank { payload.optString("type") }.ifBlank { "resource" }
             result[id] = WorldResource(
                 id = id,
-                kind = content.optString("kind").ifBlank { payload.optString("type") }.ifBlank { "resource" },
+                kind = kind,
                 source = source,
                 label = content.optString("label").ifBlank { content.optString("name") }.ifBlank { id },
             )
@@ -509,8 +510,22 @@ object RuntimeInterpreter {
         return (0 until array.length()).mapNotNull { array.opt(it) as? JSONObject }
     }
 
+    // An id-list field's own entries are a bare id string on some Datasets, and an inline
+    // reference object ({id, object_id, resource, ...}) on others (confirmed live: a Messages
+    // oEmbed video Object's own `resources` carries [{"id": "resource:oembed:...:embed"}], not a
+    // bare string) -- mirrors web.elonn.local's dataset-parser.js idsFrom() precedence exactly.
+    // Stringifying an object entry directly (the previous code) produced its raw JSON text, which
+    // never matches a real id in resourcesById/objectsById -- a real, confirmed bug, not a
+    // defensive-only concern.
     private fun strings(array: org.json.JSONArray?): List<String> {
         if (array == null) return emptyList()
-        return (0 until array.length()).mapNotNull { array.opt(it)?.toString()?.takeIf { s -> s.isNotBlank() } }
+        return (0 until array.length()).mapNotNull { index ->
+            when (val entry = array.opt(index)) {
+                is String -> entry.takeIf { it.isNotBlank() }
+                is JSONObject -> listOf("object_id", "object", "id", "resource_id", "resource")
+                    .firstNotNullOfOrNull { key -> entry.optString(key).takeIf { it.isNotBlank() } }
+                else -> entry?.toString()?.takeIf { it.isNotBlank() }
+            }
+        }
     }
 }
