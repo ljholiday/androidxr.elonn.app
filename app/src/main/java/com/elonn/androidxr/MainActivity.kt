@@ -1,7 +1,9 @@
 package com.elonn.androidxr
 
 import android.os.Bundle
+import android.webkit.CookieManager
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -1196,21 +1198,56 @@ private fun firstExternalReferenceText(obj: WorldObject, state: RuntimeState): S
     return null
 }
 
+/**
+ * An embed-kind Resource's own executable URL, realized the same way web.elonn.local's
+ * embedFrame() and unity.elonn.app's ElonnEmbedActivity do: as an `<iframe>` inside a real
+ * host document loaded via loadDataWithBaseURL, never by navigating the WebView itself
+ * directly to the embed URL. Many embed players (including YouTube's) validate their own
+ * embedding origin and reject a bare top-level navigation to the embed URL as an invalid
+ * configuration -- not a provider-specific quirk, it is how the provider embed contract (an
+ * iframe src, not a page to visit) is meant to be honored. elonn.com is a real https origin
+ * this platform legitimately owns, matching what a real browser tab hosting the equivalent
+ * web iframe would present. Keyed on the source itself so a changed embed gets a fresh WebView
+ * rather than an in-place reload racing the new host document against the old one.
+ */
+@Composable
+private fun EmbedWebView(source: String, modifier: Modifier) {
+    key(source) {
+        AndroidView(
+            modifier = modifier,
+            factory = { context ->
+                WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    // A vetted embed Resource is, by definition, third-party content realized
+                    // inside our own WebView surface -- WebView blocks third-party cookies by
+                    // default (API 21+), which breaks any embedded player relying on them to
+                    // initialize.
+                    val cookieManager = CookieManager.getInstance()
+                    cookieManager.setAcceptCookie(true)
+                    cookieManager.setAcceptThirdPartyCookies(this, true)
+                    webViewClient = WebViewClient()
+                    val host = "<!DOCTYPE html><html><head><style>" +
+                        "html,body{margin:0;padding:0;background:#000;height:100%;}" +
+                        "iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0;}" +
+                        "</style></head><body><iframe src=\"" + source +
+                        "\" allow=\"autoplay; encrypted-media\" allowfullscreen></iframe></body></html>"
+                    loadDataWithBaseURL("https://elonn.com/", host, "text/html", "utf-8", null)
+                }
+            },
+        )
+    }
+}
+
 /** resource.md: a real embed loads; anything else is reference text only, never opened. */
 @Composable
 private fun ResourceLines(obj: WorldObject, state: RuntimeState) {
     for (resourceId in obj.resourceIds) {
         val resource = state.resourcesById[resourceId] ?: continue
         when {
-            resource.isEmbeddable -> AndroidView(
+            resource.isEmbeddable -> EmbedWebView(
+                source = resource.source,
                 modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp),
-                factory = { context ->
-                    WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        loadUrl(resource.source)
-                    }
-                },
-                update = { view -> if (view.url != resource.source) view.loadUrl(resource.source) },
             )
             resource.isExternalReference -> Text(
                 externalReferenceText(resource),
@@ -1346,15 +1383,9 @@ private fun BodyMedia(node: JSONObject, state: RuntimeState) {
             maxHeight = 180.dp,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         )
-        resource.isEmbeddable -> AndroidView(
+        resource.isEmbeddable -> EmbedWebView(
+            source = resource.source,
             modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp),
-            factory = { context ->
-                WebView(context).apply {
-                    settings.javaScriptEnabled = true
-                    loadUrl(resource.source)
-                }
-            },
-            update = { view -> if (view.url != resource.source) view.loadUrl(resource.source) },
         )
         resource.isExternalReference -> Text(
             externalReferenceText(resource),
