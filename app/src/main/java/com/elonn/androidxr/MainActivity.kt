@@ -838,7 +838,6 @@ private fun CarryObjectBodyContent(
                 state = state,
             )
         } else {
-            val bodyNodes = obj.content.optJSONArray("body")
             // summary and body are not a strict either/or (object.md,
             // Content body: the canonical text fields "remain
             // separate, top-level, and unaffected by body").
@@ -851,10 +850,19 @@ private fun CarryObjectBodyContent(
             if (obj.summary.isNotBlank()) {
                 Text(obj.summary, style = MaterialTheme.typography.bodyMedium)
             }
-            if (bodyNodes != null && bodyNodes.length() > 0) {
-                BodyContentNodes(bodyNodes, state)
+            if (obj.type == "video" || obj.type == "audio") {
+                // A promoted media Object's own content.body thumbnail-image media node is a
+                // fallback for when nothing else is playable -- MediaObjectBody already shows it
+                // only in that case, so it must not also go through the generic BodyContentNodes
+                // path here (that produced the thumbnail and the real embed stacked together).
+                MediaObjectBody(obj, state)
+            } else {
+                val bodyNodes = obj.content.optJSONArray("body")
+                if (bodyNodes != null && bodyNodes.length() > 0) {
+                    BodyContentNodes(bodyNodes, state)
+                }
+                ResourceLines(obj, state)
             }
-            ResourceLines(obj, state)
             MemberContent(obj, state, inputs.onSelect)
             ActionLines(obj, state, inputs.onDispatch)
         }
@@ -1249,6 +1257,53 @@ private fun EmbedWebView(source: String, modifier: Modifier) {
             },
         )
     }
+}
+
+/**
+ * A promoted media Object (a `video`/`audio` Object from an interpreted document or an oEmbed
+ * provider match, dev.elonn canonical/oembed.md) -- mirrors web.elonn.local's mediaObjectNode()
+ * exactly: an embed-kind Resource realizes as the WebView surface, EXCLUSIVELY, never alongside
+ * the Object's own content.body thumbnail-image media node. The thumbnail is only a fallback for
+ * when no playable surface exists at all -- the two are not additive. Rendering this Object
+ * through the generic body-nodes-then-resource-lines path (CarryObjectBodyContent's other branch)
+ * showed both stacked in the same window, confirmed live as a real bug: the thumbnail and the
+ * actual YouTube embed, one on top of the other, not a single clean player.
+ */
+@Composable
+private fun MediaObjectBody(obj: WorldObject, state: RuntimeState) {
+    val embedResource = firstEmbeddableResource(obj, state)
+    if (embedResource != null) {
+        EmbedWebView(
+            source = embedResource.source,
+            modifier = Modifier.fillMaxWidth().height(220.dp),
+        )
+        return
+    }
+    val thumbnail = firstImageMediaResource(obj, state)
+    if (thumbnail != null) {
+        RemoteImage(
+            url = thumbnail.source,
+            maxHeight = 220.dp,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    val link = obj.content.optString("source")
+    if (link.isNotBlank()) {
+        Text(
+            domainOf(link),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+private fun firstEmbeddableResource(obj: WorldObject, state: RuntimeState): WorldResource? {
+    for (resourceId in obj.resourceIds) {
+        val resource = state.resourcesById[resourceId] ?: continue
+        if (resource.isEmbeddable) return resource
+    }
+    return null
 }
 
 /** resource.md: a real embed loads; anything else is reference text only, never opened. */
