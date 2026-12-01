@@ -622,6 +622,7 @@ private fun HeadsetSpaceView(
 
     var session by remember { mutableStateOf<Session?>(null) }
     var inFullSpace by remember { mutableStateOf(false) }
+    var requestingFullSpace by remember { mutableStateOf(false) }
     var permissionGranted by remember { mutableStateOf(hasSpacePermissions(context)) }
     val permissionLauncher =
         rememberLauncherForActivityResult(
@@ -635,40 +636,51 @@ private fun HeadsetSpaceView(
             "android.permission.HEAD_TRACKING",
         )
 
-    LaunchedEffect(Unit) {
-        session = createXrSession(activity)
+    // Creating this Session is itself what puts Android XR's window manager into
+    // full-space-managed desktop mode -- confirmed live: the Task's own xrDesktopMode flips to
+    // full-space-managed the instant a Session exists, even while this composable's own
+    // inFullSpace is still false, unlike an ordinary app's Task (xrDesktopMode=home-space).
+    // Creating the session eagerly on launch (the previous code, LaunchedEffect(Unit) right when
+    // this composable entered composition) left Home Space's flat Entry window with no real 2D
+    // surface to draw on at the system level, regardless of what this Compose tree itself
+    // rendered -- confirmed live: launch showed Space markers with no Entry and no Nearby
+    // control at all, every time. Deferring session creation until the member actually requests
+    // Full Space (this LaunchedEffect only runs once requestingFullSpace is set from the toggle
+    // below) is what keeps Home Space's own launch genuinely flat.
+    LaunchedEffect(requestingFullSpace) {
+        if (!requestingFullSpace) return@LaunchedEffect
+        val created = session ?: createXrSession(activity)
+        session = created
+        if (created != null) {
+            created.scene.requestFullSpace()
+            inFullSpace = true
+        }
+        requestingFullSpace = false
     }
 
     val currentSession = session
     Box(modifier = Modifier.fillMaxSize()) {
-        if (currentSession == null) {
-            Text("Starting XR session...", modifier = Modifier.padding(16.dp))
-            return@Box
-        }
-
         val spaceToggle =
             SpaceToggle(
                 label = when {
                     inFullSpace -> "Exit nearby"
+                    requestingFullSpace -> "Starting..."
                     !permissionGranted -> "Grant access"
                     else -> "Nearby"
                 },
                 onToggle = {
                     when {
                         inFullSpace -> {
-                            currentSession.scene.requestHomeSpace()
+                            currentSession?.scene?.requestHomeSpace()
                             inFullSpace = false
                         }
                         !permissionGranted -> permissionLauncher.launch(requiredPermissions)
-                        else -> {
-                            currentSession.scene.requestFullSpace()
-                            inFullSpace = true
-                        }
+                        else -> requestingFullSpace = true
                     }
                 },
             )
 
-        if (inFullSpace) {
+        if (inFullSpace && currentSession != null) {
             ArCoreSpace(
                 session = currentSession,
                 spaceObjects = spaceObjects,
