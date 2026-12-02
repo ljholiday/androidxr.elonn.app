@@ -292,7 +292,7 @@ private fun ElonnApp() {
             state = current.state,
             isBusy = isBusy,
             resultsPaneChangedCount = resultsPaneChangedCount,
-            onSelect = { objectId ->
+            onSelect = { objectId, originObjectId ->
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
                     // An Object with its own open Action (one whose real content needs a
@@ -308,6 +308,16 @@ private fun ElonnApp() {
                             operation = "world.compose",
                             inputText = open.label,
                             operationInvocation = open.operationInvocation,
+                            // Tapped from inside an already-open Carry Object (originObjectId
+                            // non-empty): mirrors web.elonn.local's web-runtime.js
+                            // originObjectFor()/opts.originObject -- world.elonn's
+                            // Composer::compose() reads runtime_state.origin_object off ANY
+                            // incoming call and, when it names an Object that is already
+                            // carry-placed and tracked, navigates it in place
+                            // (Composer::navigateInPlace()) instead of composing a fresh Carry
+                            // Object. Tapped from a bare Results-pane Finding or a Space marker,
+                            // originObjectId is "" and this stays null, same as before.
+                            originObject = originObjectId.ifBlank { null },
                         )
                     } else {
                         WorldCallRequest(
@@ -320,7 +330,7 @@ private fun ElonnApp() {
                     performCall(currentToken, current.state.datasetId, current.state.threadId, request)
                 }
             },
-            onDispatch = { label, operationInvocation ->
+            onDispatch = { label, operationInvocation, originObjectId ->
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
                     performCall(
@@ -331,6 +341,10 @@ private fun ElonnApp() {
                             operation = "world.compose",
                             inputText = label,
                             operationInvocation = operationInvocation,
+                            // Same in-place-navigation threading as onSelect above, for an
+                            // explicit Action button (Reply, RSVP, a dashboard entrance, ...)
+                            // fired from inside an already-open Carry Object.
+                            originObject = originObjectId.ifBlank { null },
                         ),
                     )
                 }
@@ -529,8 +543,8 @@ private fun SpaceView(
     state: RuntimeState,
     isBusy: Boolean,
     resultsPaneChangedCount: Int,
-    onSelect: (String) -> Unit,
-    onDispatch: (String, JSONObject) -> Unit,
+    onSelect: (String, String) -> Unit,
+    onDispatch: (String, JSONObject, String) -> Unit,
     onClose: (String) -> Unit,
     onBack: (String) -> Unit,
     onSubmitFind: (String) -> Unit,
@@ -541,12 +555,13 @@ private fun SpaceView(
     // Object, never a Collection") -- World never emits one naming a Collection, so there is no
     // Collection-expansion step here.
     val spaceObjects = state.space.objectIds.mapNotNull { state.objectsById[it] }
+    // A Space marker is always a top-level selection, never inside an already-open Carry Object.
     val markerContent: @Composable (WorldObject, Double, Modifier) -> Unit = { obj, distanceMeters, markerModifier ->
         SpaceMarker(
             obj = obj,
             distanceMeters = distanceMeters,
             selected = obj.id == state.selectedObjectId,
-            onSelect = onSelect,
+            onSelect = { id -> onSelect(id, "") },
             modifier = markerModifier,
         )
     }
@@ -703,8 +718,12 @@ internal data class CarryInputs(
     val state: RuntimeState,
     val isBusy: Boolean,
     val resultsPaneChangedCount: Int,
-    val onSelect: (String) -> Unit,
-    val onDispatch: (String, JSONObject) -> Unit,
+    // (objectId, originObjectId) -- originObjectId is the already-open Carry Object this
+    // selection happened inside, or "" from a bare Results-pane Finding/Space marker. See
+    // CarryObjectBodyContent, which is the one place that binds it to a non-empty obj.id.
+    val onSelect: (String, String) -> Unit,
+    // (label, operationInvocation, originObjectId) -- same originObjectId meaning as onSelect.
+    val onDispatch: (String, JSONObject, String) -> Unit,
     val onClose: (String) -> Unit,
     val onBack: (String) -> Unit,
     val onSubmitFind: (String) -> Unit,
@@ -759,7 +778,8 @@ internal fun CarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = null) {
                 state = state,
                 isBusy = inputs.isBusy,
                 resultsPaneChangedCount = inputs.resultsPaneChangedCount,
-                onSelect = inputs.onSelect,
+                // A Results-pane Finding is never inside an already-open Carry Object.
+                onSelect = { id -> inputs.onSelect(id, "") },
                 onSubmitFind = inputs.onSubmitFind,
                 onClearResults = inputs.onClearResults,
                 spaceToggle = spaceToggle,
@@ -863,8 +883,11 @@ private fun CarryObjectBodyContent(
                 }
                 ResourceLines(obj, state)
             }
-            MemberContent(obj, state, inputs.onSelect)
-            ActionLines(obj, state, inputs.onDispatch)
+            // A member row or Action button rendered inside this already-open Carry Object
+            // navigates it in place (originObjectId = obj.id) rather than opening a new one --
+            // see CarryInputs.onSelect/onDispatch's own doc.
+            MemberContent(obj, state, onSelect = { id -> inputs.onSelect(id, obj.id) })
+            ActionLines(obj, state, onDispatch = { label, invocation -> inputs.onDispatch(label, invocation, obj.id) })
         }
     }
 }
@@ -959,7 +982,10 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                 },
                 body = {
                     EntryBodyContent(
-                        state, state.findings, inputs.isBusy, query, { query = it }, inputs.onSelect, inputs.onSubmitFind,
+                        state, state.findings, inputs.isBusy, query, { query = it },
+                        // A Results-pane Finding is never inside an already-open Carry Object.
+                        { id -> inputs.onSelect(id, "") },
+                        inputs.onSubmitFind,
                         listModifier = Modifier.height(EntryFindingsListHeight).fillMaxWidth(),
                     )
                 },
