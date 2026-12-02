@@ -970,7 +970,10 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
     carryObjects.forEachIndexed { index, obj ->
         key(obj.id) {
             Subspace(
-                modifier = SubspaceModifier.offset(x = (index * 40).dp, z = (index * -40).dp),
+                // +Z is toward the viewer (ArCorePassthrough.kt/ClassicArSpace.kt: -Z is forward/
+                // away), so each later-opened window must get an increasing POSITIVE z to land in
+                // front of earlier ones, not behind them.
+                modifier = SubspaceModifier.offset(x = (index * 40).dp, z = (index * 40).dp),
             ) {
                 SpatialPanel(
                     modifier = SubspaceModifier.width(ObjectWidth).movable().resizable(),
