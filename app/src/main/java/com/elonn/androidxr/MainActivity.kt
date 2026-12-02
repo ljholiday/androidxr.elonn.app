@@ -319,6 +319,19 @@ private fun ElonnApp() {
                             // originObjectId is "" and this stays null, same as before.
                             originObject = originObjectId.ifBlank { null },
                         )
+                    } else if (originObjectId.isNotBlank()) {
+                        // No open Action, but tapped from inside an already-open Carry Object
+                        // (a message, a video already listed as that Object's own member): focus
+                        // it in place (world.elonn's Composer::focusMember(), dev.elonn
+                        // canonical/context.md "Recognized detail: member focus") instead of
+                        // world.focus, which has no enclosing-container concept at all and would
+                        // unconditionally mint a second, disconnected Carry Object for it.
+                        WorldCallRequest(
+                            operation = "world.focus_member",
+                            inputText = "world.focus_member",
+                            originObject = originObjectId,
+                            member = objectId,
+                        )
                     } else {
                         WorldCallRequest(
                             operation = "world.focus",
@@ -835,6 +848,13 @@ private fun CarryObjectBodyContent(
     // passes an explicit height instead.
     modifier: Modifier = Modifier.fillMaxHeight(),
 ) {
+    // dev.elonn canonical/context.md, "Recognized detail: member focus": a container whose
+    // entry.subject is set is currently navigated into that one member (world.focus_member) --
+    // show that member's own content in place of the member list, exactly as a focused document
+    // region replaces the region list, with the SAME Back control (hasHistory) returning to it.
+    val subjectId = state.navigationById[obj.id]?.subject.orEmpty()
+    val subjectObj = subjectId.takeIf { it.isNotBlank() }?.let { state.objectsById[it] }
+
     // This window's own scrolling (FloatingWindow's body
     // doc): plain stacked content, so verticalScroll, not a
     // list -- e.g. the account Dashboard's stack of forms is
@@ -842,52 +862,75 @@ private fun CarryObjectBodyContent(
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
     ) {
-        if (obj.type == "document") {
-            // An interpreted web document (Find's find.open result,
-            // dev.elonn canonical/html.md) is partitioned into semantic
-            // regions (content.regions), never content.body -- mirrors
-            // web.elonn.local's documentNode()/unity.elonn.app's
-            // RenderDocument() exactly, including presenting the region
-            // list first and never falling back to summary/body for a
-            // document (a region IS its content, not a substitute for
-            // it).
-            DocumentBody(
-                obj = obj,
-                focusedRegion = state.navigationById[obj.id]?.region.orEmpty(),
-                onFocusRegion = inputs.onFocusRegion,
-                state = state,
-            )
+        if (subjectObj != null) {
+            SingleObjectBody(displayObj = subjectObj, containerObj = obj, state = state, inputs = inputs)
+            ActionLines(subjectObj, state, onDispatch = { label, invocation -> inputs.onDispatch(label, invocation, obj.id) })
         } else {
-            // summary and body are not a strict either/or (object.md,
-            // Content body: the canonical text fields "remain
-            // separate, top-level, and unaffected by body").
-            // decision.summary_is_descriptive_not_a_content_excerpt_
-            // 20261024: summary is an optional descriptive field,
-            // never a derived content excerpt -- a legitimate summary
-            // and a real body may coexist, and this screen never
-            // suppresses either based solely on the presence of the
-            // other, even when body carries its own real text.
-            if (obj.summary.isNotBlank()) {
-                Text(obj.summary, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (obj.type == "video" || obj.type == "audio") {
-                // A promoted media Object's own content.body thumbnail-image media node is a
-                // fallback for when nothing else is playable -- MediaObjectBody already shows it
-                // only in that case, so it must not also go through the generic BodyContentNodes
-                // path here (that produced the thumbnail and the real embed stacked together).
-                MediaObjectBody(obj, state)
-            } else {
-                val bodyNodes = obj.content.optJSONArray("body")
-                if (bodyNodes != null && bodyNodes.length() > 0) {
-                    BodyContentNodes(bodyNodes, state)
-                }
-                ResourceLines(obj, state)
-            }
+            SingleObjectBody(displayObj = obj, containerObj = obj, state = state, inputs = inputs)
             // A member row or Action button rendered inside this already-open Carry Object
             // navigates it in place (originObjectId = obj.id) rather than opening a new one --
             // see CarryInputs.onSelect/onDispatch's own doc.
             MemberContent(obj, state, onSelect = { id -> inputs.onSelect(id, obj.id) })
             ActionLines(obj, state, onDispatch = { label, invocation -> inputs.onDispatch(label, invocation, obj.id) })
+        }
+    }
+}
+
+/**
+ * The content of a single Object, opened directly or currently focused as a container's
+ * subject -- document regions, or summary/body/media/resources. `displayObj` is whose content
+ * to show; `containerObj` is whose navigation entry (region, history/Back) governs it -- the
+ * same Object when opened directly, but different once `displayObj` is a focused subject
+ * (see CarryObjectBodyContent, above). Splitting these out is what lets a focused subject reuse
+ * this exact rendering instead of duplicating it.
+ */
+@Composable
+private fun SingleObjectBody(displayObj: WorldObject, containerObj: WorldObject, state: RuntimeState, inputs: CarryInputs) {
+    if (displayObj.type == "document") {
+        // An interpreted web document (Find's find.open result,
+        // dev.elonn canonical/html.md) is partitioned into semantic
+        // regions (content.regions), never content.body -- mirrors
+        // web.elonn.local's documentNode()/unity.elonn.app's
+        // RenderDocument() exactly, including presenting the region
+        // list first and never falling back to summary/body for a
+        // document (a region IS its content, not a substitute for
+        // it).
+        DocumentBody(
+            obj = displayObj,
+            focusedRegion = state.navigationById[containerObj.id]?.region.orEmpty(),
+            // Region focus always scopes to the CONTAINER's own navigation entry, not
+            // whichever object's regions happen to be on screen (DocumentBody's own id
+            // argument matches containerObj.id when displayObj === containerObj, but
+            // discarded and replaced here so a focused subject's regions still land on the
+            // container's history).
+            onFocusRegion = { _, region -> inputs.onFocusRegion(containerObj.id, region) },
+            state = state,
+        )
+    } else {
+        // summary and body are not a strict either/or (object.md,
+        // Content body: the canonical text fields "remain
+        // separate, top-level, and unaffected by body").
+        // decision.summary_is_descriptive_not_a_content_excerpt_
+        // 20261024: summary is an optional descriptive field,
+        // never a derived content excerpt -- a legitimate summary
+        // and a real body may coexist, and this screen never
+        // suppresses either based solely on the presence of the
+        // other, even when body carries its own real text.
+        if (displayObj.summary.isNotBlank()) {
+            Text(displayObj.summary, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (displayObj.type == "video" || displayObj.type == "audio") {
+            // A promoted media Object's own content.body thumbnail-image media node is a
+            // fallback for when nothing else is playable -- MediaObjectBody already shows it
+            // only in that case, so it must not also go through the generic BodyContentNodes
+            // path here (that produced the thumbnail and the real embed stacked together).
+            MediaObjectBody(displayObj, state)
+        } else {
+            val bodyNodes = displayObj.content.optJSONArray("body")
+            if (bodyNodes != null && bodyNodes.length() > 0) {
+                BodyContentNodes(bodyNodes, state)
+            }
+            ResourceLines(displayObj, state)
         }
     }
 }

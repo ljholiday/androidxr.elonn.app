@@ -33,6 +33,11 @@ data class WorldCallRequest(
     // which region of originObject to focus. Mirrors unity.elonn.app's WorldCallRequest.Region /
     // web.elonn.local's world-client.js content.region.
     val region: String? = null,
+    // world.focus_member (dev.elonn canonical/context.md, "Recognized detail: member focus"):
+    // which member already listed in originObject's own entry.members to focus in place --
+    // the generalization of region above from a document's own regions to any known member
+    // (a message, a video) that needs no Service call to display.
+    val member: String? = null,
     // The member's real current position, for "nearby" queries (Maps/Find) to search around --
     // mirrors unity.elonn.app's WorldCallRequest.Origin/RadiusMeters exactly (same content.origin
     // {latitude, longitude} + content.radius_meters shape). Confirmed missing live: every call
@@ -81,6 +86,9 @@ class WorldClient(
                 }
                 if (!request.region.isNullOrBlank()) {
                     put("region", request.region)
+                }
+                if (!request.member.isNullOrBlank()) {
+                    put("member", request.member)
                 }
                 if (request.latitude != null && request.longitude != null) {
                     put(
