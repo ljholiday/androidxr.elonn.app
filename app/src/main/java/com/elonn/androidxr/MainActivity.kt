@@ -224,6 +224,53 @@ private fun ElonnApp() {
         }
     }
 
+    /**
+     * A member asks for one thing to open and expects to see it open -- not a thin
+     * placeholder panel they then have to tap again to reach the real content. World
+     * sometimes answers an open with a pass-through container that holds nothing of its
+     * own, only a single real member (world.elonn's Composer.withSynthesizedContainer(),
+     * e.g. find.open's result before its one interpreted document is itself opened).
+     * Confirmed live on the XREAL Aura: opening a web search Finding showed exactly that
+     * container first (a title, no content), requiring a second tap on its one row to reach
+     * the real page. Continue straight through any such container automatically, replacing
+     * it with its real content, so one tap reaches the real thing every time.
+     */
+    suspend fun autoDescendPassThroughContainer(currentToken: String) {
+        repeat(5) {
+            val latest = (screen as? Screen.Space)?.state ?: return
+            val openedId = latest.selectedObjectId
+            if (openedId.isBlank()) return
+            val openedObj = latest.objectsById[openedId] ?: return
+            val nav = latest.navigationById[openedId] ?: return
+            val onlyMemberId = nav.members.singleOrNull() ?: return
+            val hasOwnContent = openedObj.summary.isNotBlank() ||
+                (openedObj.content.optJSONArray("body")?.length() ?: 0) > 0
+            if (hasOwnContent) return
+            val memberOpen = openActionForObject(onlyMemberId, latest)
+            val followRequest = if (memberOpen != null) {
+                WorldCallRequest(
+                    operation = "world.compose",
+                    inputText = memberOpen.label,
+                    operationInvocation = memberOpen.operationInvocation,
+                )
+            } else {
+                WorldCallRequest(
+                    operation = "world.focus",
+                    inputText = "world.focus",
+                    originObject = onlyMemberId,
+                    selectedObjectId = onlyMemberId,
+                )
+            }
+            performCall(currentToken, latest.datasetId, latest.threadId, followRequest)
+            performCall(
+                currentToken,
+                latest.datasetId,
+                latest.threadId,
+                WorldCallRequest(operation = "world.close", inputText = "world.close", originObject = openedId),
+            )
+        }
+    }
+
     suspend fun restoreSpace(currentToken: String) {
         performCall(currentToken, datasetId = null, threadId = null, WorldCallRequest(operation = "world.restore"))
     }
@@ -328,6 +375,7 @@ private fun ElonnApp() {
                         )
                     }
                     performCall(currentToken, current.state.datasetId, current.state.threadId, request)
+                    if (open != null) autoDescendPassThroughContainer(currentToken)
                 }
             },
             onDispatch = { label, operationInvocation, originObjectId ->
@@ -347,6 +395,7 @@ private fun ElonnApp() {
                             originObject = originObjectId.ifBlank { null },
                         ),
                     )
+                    autoDescendPassThroughContainer(currentToken)
                 }
             },
             onClose = { objectId ->
