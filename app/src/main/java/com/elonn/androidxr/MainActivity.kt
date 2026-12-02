@@ -242,7 +242,15 @@ private fun ElonnApp() {
             if (openedId.isBlank()) return
             val openedObj = latest.objectsById[openedId] ?: return
             val nav = latest.navigationById[openedId] ?: return
-            val onlyMemberId = nav.members.singleOrNull() ?: return
+            // members (dataset.md/context.md) mixes Object, Collection, AND Resource ids --
+            // world.elonn's incomingMemberIds() folds all three in. A real find.open result
+            // carries exactly one member Object (the interpreted document) plus however many
+            // Resources the page itself has (images, links) and sometimes a region Collection,
+            // so nav.members.size is routinely > 1 even for a genuine single-content wrapper --
+            // confirmed live: requiring nav.members.size == 1 silently skipped every real page.
+            // The real test is exactly one member OBJECT, regardless of how many non-Object
+            // members ride along.
+            val onlyMemberId = nav.members.filter { latest.objectsById.containsKey(it) }.singleOrNull() ?: return
             val hasOwnContent = openedObj.summary.isNotBlank() ||
                 (openedObj.content.optJSONArray("body")?.length() ?: 0) > 0
             if (hasOwnContent) return
