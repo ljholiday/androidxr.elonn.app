@@ -58,11 +58,19 @@ class GuideController(
     val activeObjectId: String?
         get() = consumedObjectId
 
-    /** The most recent asset-targeting beat at or before the current one, if any -- while this is
-     * non-null the sequence is still in its welcome/intro phase, and Entry's own narration banner
-     * (PresentationNarrationBanner) stays silent so the welcome content is never shown twice. */
+    /** Non-null only while the sequence hasn't yet advanced past the LAST asset-targeting beat in
+     * the whole sequence -- i.e. only during the welcome/intro phase, where Entry's own narration
+     * banner (PresentationNarrationBanner) stays silent so the welcome content is never shown
+     * twice. A naive "most recent asset beat so far" (this property's previous, buggy form) never
+     * resets once true, since no beat after the welcome phase is ever itself asset-targeting --
+     * confirmed live this session: it stayed stuck through the entire rest of the sequence. */
     val activeAssetStep: PresentationStep?
-        get() = sequence?.steps?.take(currentStepIndex + 1)?.lastOrNull { it.target?.kind == "asset" }
+        get() {
+            val steps = sequence?.steps ?: return null
+            val lastAssetIndex = steps.indexOfLast { it.target?.kind == "asset" }
+            if (lastAssetIndex < 0 || currentStepIndex > lastAssetIndex) return null
+            return steps.subList(0, currentStepIndex + 1).lastOrNull { it.target?.kind == "asset" }
+        }
 
     private var consumedObjectId: String? = null
     private var lastState: RuntimeState? = null
