@@ -2,14 +2,17 @@ package com.elonn.androidxr.demo
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -45,6 +48,27 @@ import androidx.compose.ui.unit.dp
  */
 
 /**
+ * Manual forward/back controls shown above every beat's own content, in both
+ * [DemoPresentationIntro] and [PresentationNarrationBanner] -- a universal fallback for a beat
+ * whose natural trigger doesn't fire on real hardware (confirmed live this session for
+ * panel_rearranged's gesture-end detection), not a replacement for narration_done/elapsed_time/
+ * member_action triggers, which still advance the sequence on their own when they do fire. Back
+ * is disabled on the very first beat; Forward has no such guard -- GuideController.onForwardPressed()
+ * calling advance() past the last beat is exactly how the sequence already ends on its own.
+ */
+@Composable
+private fun DemoNavHeader(controller: GuideController) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(onClick = { controller.onBackPressed() }, enabled = controller.currentStepIndex > 0) {
+            Text("‹ Back")
+        }
+        TextButton(onClick = { controller.onForwardPressed() }) {
+            Text("Next ›")
+        }
+    }
+}
+
+/**
  * The welcome/intro beats' own content (demo.elonn.local's welcome_logo/welcome_narrate/
  * welcome_reveal_entry), rendered as the demo.presentation Object's own Carry body while
  * [GuideController.activeAssetStep] is non-null -- plain inline content, not a separate panel.
@@ -72,10 +96,11 @@ fun DemoPresentationIntro(controller: GuideController) {
     }
 
     Column(modifier = Modifier.padding(com.elonn.androidxr.ElonnSpacing.sm)) {
+        DemoNavHeader(controller)
         Text(
             "Elonn",
             style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.alpha(alpha.value),
+            modifier = Modifier.padding(top = com.elonn.androidxr.ElonnSpacing.sm).alpha(alpha.value),
         )
         step?.narration?.let { narration ->
             Text(
@@ -92,11 +117,10 @@ fun DemoPresentationIntro(controller: GuideController) {
  * Demo.kt's DemoInstructionBanner occupied), the one place guaranteed visible in both Home and
  * Full Space once the welcome phase is over. Silent while [GuideController.activeAssetStep] is
  * non-null: that narration already shows once, inside [DemoPresentationIntro], never here too.
- * No "Begin" control: the sequence starts the moment the member opens the demo.presentation
- * Finding, and has no per-beat instruction text to read separately from the narration itself --
- * captions, not directions. The one exception is a continue_button-triggered beat (see
- * [GuideController]'s class doc): there, advancing depends on an explicit tap here rather than
- * on detecting the member's own action, so a Continue control renders below the narration.
+ * [DemoNavHeader] renders above the narration text itself -- the sequence starts the moment the
+ * member opens the demo.presentation Finding, with no separate "Begin" control, but once running
+ * the member can always step forward or back explicitly, independent of whatever trigger the
+ * current beat actually declares.
  */
 @Composable
 fun PresentationNarrationBanner(controller: GuideController, modifier: Modifier = Modifier) {
@@ -110,15 +134,8 @@ fun PresentationNarrationBanner(controller: GuideController, modifier: Modifier 
         shape = RoundedCornerShape(com.elonn.androidxr.ElonnRadius.panel),
     ) {
         Column(modifier = Modifier.padding(com.elonn.androidxr.ElonnSpacing.sm)) {
-            Text(text, style = MaterialTheme.typography.bodyMedium)
-            if (step.trigger?.type == "continue_button") {
-                Button(
-                    onClick = { controller.onContinuePressed() },
-                    modifier = Modifier.padding(top = com.elonn.androidxr.ElonnSpacing.sm),
-                ) {
-                    Text("Continue")
-                }
-            }
+            DemoNavHeader(controller)
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = com.elonn.androidxr.ElonnSpacing.sm))
         }
     }
 }

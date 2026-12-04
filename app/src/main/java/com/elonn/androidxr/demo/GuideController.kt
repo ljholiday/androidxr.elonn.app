@@ -32,11 +32,11 @@ import org.json.JSONObject
  * that already existed for its own, unrelated reason (MainActivity.kt) -- this controller adds
  * no new native event source.
  *
- * One beat (demo.elonn.local's beat.arrange_panels) uses a trigger.type of continue_button
- * instead of member_action: an explicit, member-pressed control (see onContinuePressed() and
- * PresentationNarrationBanner), used only where the natural interaction a beat would otherwise
- * key off can't be reliably detected on-device. panel_rearranged remains a real, recognized
- * action for any future beat that wants it; this one no longer gates on it.
+ * Every beat's own rendering (DemoPresentationIntro/PresentationNarrationBanner) also shows an
+ * explicit forward/back header, calling onForwardPressed()/onBackPressed() below -- a universal
+ * manual fallback, since not every beat's natural trigger has been confirmed to fire reliably on
+ * real hardware (panel_rearranged's gesture-end detection, confirmed live this session, does
+ * not). This never replaces a beat's own trigger; both paths call the same enterStep()/advance().
  */
 class GuideController(
     private val scope: CoroutineScope,
@@ -142,17 +142,23 @@ class GuideController(
     }
 
     /**
-     * The member tapped Entry's explicit Continue control (PresentationNarrationBanner),
-     * rendered only while the current beat's trigger.type is continue_button. Confirmed live
-     * this session that gesture-end detection for panel_rearranged does not reliably fire on the
-     * real Aura hardware across repeated move/resize attempts on multiple panels -- this is the
-     * fallback for a beat whose natural trigger can't be trusted, not a replacement for
-     * member_action triggers in general.
+     * Explicit manual navigation (DemoPresentationIntro/PresentationNarrationBanner's own
+     * forward/back header) -- a general fallback for any beat whose natural trigger doesn't fire
+     * on the real device. elapsed_time/narration_done/member_action triggers still fire normally
+     * and still advance the sequence on their own; this is not a replacement for them, just a way
+     * forward when one doesn't. Confirmed live this session that gesture-end detection for
+     * panel_rearranged does not reliably fire on the real Aura hardware -- a universal control
+     * covers that case and any future beat's trigger that turns out equally unreliable, without
+     * content-coding each one specially.
      */
-    fun onContinuePressed() {
-        if (currentStep?.trigger?.type == "continue_button") {
-            advance()
-        }
+    fun onForwardPressed() {
+        advance()
+    }
+
+    /** Re-enters the previous beat -- replays its narration and restarts its timer exactly like
+     * first entering it, since enterStep() is the single entry point for both directions. */
+    fun onBackPressed() {
+        if (currentStepIndex > 0) enterStep(currentStepIndex - 1)
     }
 
     private fun matchMemberAction(action: String) {

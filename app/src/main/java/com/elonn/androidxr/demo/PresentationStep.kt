@@ -27,13 +27,12 @@ data class StepPosition(val unit: String, val x: Double, val y: Double, val z: D
 data class StepAnimation(val effect: String, val durationMs: Int, val easing: String)
 
 /**
- * type is one of elapsed_time | narration_done | member_action | continue_button (demo.
- * elonn.local's presentation.sequence Resource doc). `action` is populated only for
- * member_action, and is a generic action name (search_submitted, finding_opened,
- * panel_rearranged, full_space_entered, full_space_exited, space_marker_selected,
- * conversation_opened, event_rsvped) -- never an Object id or ref. continue_button carries no
- * action: it is an explicit member-pressed control (GuideController.onContinuePressed()), used
- * only where the natural interaction a beat would otherwise key off can't be reliably detected.
+ * type is one of elapsed_time | narration_done | member_action (demo.elonn.local's
+ * presentation.sequence Resource doc). `action` is populated only for member_action, and is a
+ * generic action name (search_submitted, finding_opened, panel_rearranged, full_space_entered,
+ * full_space_exited, space_marker_selected, conversation_opened, event_rsvped) -- never an
+ * Object id or ref. Independent of this, every beat can also be advanced/returned to manually
+ * via GuideController.onForwardPressed()/onBackPressed() -- see its own class doc.
  */
 data class StepTrigger(val type: String, val durationMs: Int?, val action: String?)
 
