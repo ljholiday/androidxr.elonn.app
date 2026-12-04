@@ -10,6 +10,21 @@ import java.util.UUID
 private const val TAG = "ElonnDemoNarrator"
 
 /**
+ * The on-device TTS engine is free to guess pronunciation on an invented word, and guesses wrong
+ * (confirmed live: the English voice reads "Elonn" as "Ellen"). Respelling only the text sent to
+ * the engine -- never the narration's own displayed/written text, which stays "Elonn" everywhere
+ * (PresentationNarrationBanner, DemoPresentationIntro) -- fixes the sound without changing what
+ * anyone reads. Locale-specific per the user's own direction: "EE-lohn" by default, "EH-lohn" for
+ * Latin American Spanish (no es-* beat exists yet, but the mapping is ready for one).
+ */
+private val ELONN_WORD_REGEX = Regex("(?i)\\belonn\\b")
+
+private fun respellForSpeech(text: String, language: String): String {
+    val respelling = if (language.startsWith("es", ignoreCase = true)) "Eh-lohn" else "Ee-lohn"
+    return ELONN_WORD_REGEX.replace(text, respelling)
+}
+
+/**
  * Wraps on-device android.speech.tts.TextToSpeech (decision.androidxr_presentation_sequence_
  * architecture_20261203, agents.elonn.com #914 -- narration is spoken on-device, not pre-recorded
  * audio; no media3/ExoPlayer anywhere in this app, confirmed by grep before this was built).
@@ -68,7 +83,7 @@ class DemoNarrator(context: Context) {
         pendingOnDone = onDone
         val locale = runCatching { Locale.forLanguageTag(language) }.getOrDefault(Locale.US)
         tts.setLanguage(locale)
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        tts.speak(respellForSpeech(text, language), TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
     }
 
     fun stop() {

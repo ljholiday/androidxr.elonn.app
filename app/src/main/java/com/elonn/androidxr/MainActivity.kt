@@ -87,7 +87,7 @@ import com.elonn.androidxr.core.WorldObject
 import com.elonn.androidxr.core.WorldResource
 import com.elonn.androidxr.demo.DemoNarrator
 import com.elonn.androidxr.demo.GuideController
-import com.elonn.androidxr.demo.PresentationAssetCard
+import com.elonn.androidxr.demo.DemoPresentationIntro
 import com.elonn.androidxr.demo.PresentationNarrationBanner
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -888,6 +888,17 @@ private fun CarryObjectBodyContent(
     // entry.subject is set is currently navigated into that one member (world.focus_member) --
     // show that member's own content in place of the member list, exactly as a focused document
     // region replaces the region list, with the SAME Back control (hasHistory) returning to it.
+    // The demo.presentation Object currently driving the guided walkthrough: its own Carry body
+    // IS the welcome content (GuideController's class doc) -- no separate floating element, no
+    // generic title/summary first. Once the welcome/asset phase ends (activeAssetStep null), this
+    // falls through to the ordinary rendering below, same as any other Object.
+    if (obj.type == "demo.presentation" && obj.id == inputs.presentationController.activeObjectId &&
+        inputs.presentationController.activeAssetStep != null
+    ) {
+        DemoPresentationIntro(inputs.presentationController)
+        return
+    }
+
     val subjectId = state.navigationById[obj.id]?.subject.orEmpty()
     val subjectObj = subjectId.takeIf { it.isNotBlank() }?.let { state.objectsById[it] }
 
@@ -1079,8 +1090,6 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
             )
         }
     }
-
-    PresentationAssetCard(inputs.presentationController)
 
     carryObjects.forEachIndexed { index, obj ->
         key(obj.id) {

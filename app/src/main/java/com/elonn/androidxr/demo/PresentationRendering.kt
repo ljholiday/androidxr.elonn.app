@@ -2,6 +2,7 @@ package com.elonn.androidxr.demo
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -14,20 +15,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.xr.compose.spatial.Subspace
-import androidx.xr.compose.subspace.SpatialPanel
-import androidx.xr.compose.subspace.layout.SubspaceModifier
-import androidx.xr.compose.subspace.layout.offset
-import androidx.xr.compose.subspace.layout.width
 
 /**
- * This Runtime's own first spatial animation primitives -- none existed anywhere in this repo
- * before (confirmed by grep per decision.androidxr_guided_walkthrough_20261204, supersedes
- * decision.androidxr_presentation_sequence_architecture_20261203, agents.elonn.com #914). Reads
- * only a beat's own populated primitive fields; never a hardcoded per-beat/per-id branch.
+ * This Runtime's own first presentation-beat rendering (confirmed by grep per decision.
+ * androidxr_guided_walkthrough_20261204, supersedes decision.
+ * androidxr_presentation_sequence_architecture_20261203, agents.elonn.com #914). Reads only a
+ * beat's own populated primitive fields; never a hardcoded per-beat/per-id branch.
+ *
+ * An earlier version of [DemoPresentationIntro] (then named PresentationAssetCard) rendered the
+ * welcome asset beats as their own independent Subspace, positioned by `target.position`
+ * converted from meters to Dp. Explicit correction this session: in Home Space the entirety of
+ * the app lives inside the one Entry/Results panel -- there is no second floating element, and a
+ * Subspace does not even render anything there (it is a Full Space-only concept), which is why
+ * that card was only ever visible by coincidence, during an unrelated Full Space test. The welcome
+ * beats' content now renders inline, as the demo.presentation Object's own Carry body (see
+ * MainActivity.kt's CarryObjectBodyContent), the same way every other Object's content renders --
+ * what the member sees opening that one Finding is the whole of what there is, not a summary
+ * while something else happens elsewhere. `target.position`/`frame` are accordingly unused here;
+ * they remain real, general Resource vocabulary (README.md) for a Runtime that can genuinely
+ * place content in 3D space, which this rendering path no longer attempts.
  *
  * The superseded version of this file also had `presentationHighlight` (an outline-pulse
  * modifier) and `rememberPresentationEntranceAlpha`, both keyed on a beat's `target.ref`
@@ -38,43 +45,21 @@ import androidx.xr.compose.subspace.layout.width
  */
 
 /**
- * Subspace's offset() modifier (SpatialCarryLayer's own `(index * 40).dp` staggering) takes Dp,
- * not real-world meters -- there is no existing meters-to-dp convention anywhere in this app to
- * reuse (Space markers are placed by a completely different mechanism: GPS bearing/distance via
- * real SceneCore Anchors, not a Subspace offset). This constant is a documented approximation,
- * not a verified one -- confirmed real-world scale on the Aura is plan verification step 5, not
- * done yet. Treat the resulting layout as directionally correct, not pixel/metrically exact,
- * until that on-device pass happens.
- */
-private const val DP_PER_METER = 200f
-
-fun StepPosition.toSubspaceOffset(): Pair<Dp, Dp> = (x.toFloat() * DP_PER_METER).dp to (z.toFloat() * DP_PER_METER).dp
-
-/**
- * Renders a "target": {"kind": "asset", ...} beat (demo.elonn.local's welcome_logo/
- * welcome_narrate/welcome_reveal_entry) as its own independent Subspace, fading/moving per the
- * current beat's own animation primitive. There is no bundled Elonn wordmark image in this app
- * yet (confirmed: app/src/main/res has no drawable/mipmap resources at all) -- this renders an
- * honest placeholder text card, not a fabricated graphic, until a real asset is supplied and
- * wired in by ref. Position/alpha persist across a beat with no target at all (e.g.
- * welcome_narrate, which only narrates) -- the asset stays exactly where the last beat that
- * moved it left it.
+ * The welcome/intro beats' own content (demo.elonn.local's welcome_logo/welcome_narrate/
+ * welcome_reveal_entry), rendered as the demo.presentation Object's own Carry body while
+ * [GuideController.activeAssetStep] is non-null -- plain inline content, not a separate panel.
+ * There is no bundled Elonn wordmark image in this app yet (confirmed: app/src/main/res has no
+ * drawable/mipmap resources at all) -- this is an honest placeholder, not a fabricated graphic,
+ * until a real asset is supplied and wired in by ref. The current beat's own narration, if any,
+ * renders directly below it -- PresentationNarrationBanner stays silent for the same beats, so
+ * this is the only place narration shows during the welcome phase.
  */
 @Composable
-fun PresentationAssetCard(controller: GuideController) {
-    val step = controller.currentStep ?: return
-    val assetSteps = controller.sequence?.steps?.filter { it.target?.kind == "asset" } ?: return
-    if (assetSteps.isEmpty()) return
-    // The most recent asset-targeting beat at or before the current index -- keeps the card in
-    // place during an in-between beat (narration-only) with no target of its own.
-    val activeAssetStep = controller.sequence?.steps
-        ?.take(controller.currentStepIndex + 1)
-        ?.lastOrNull { it.target?.kind == "asset" } ?: return
-    val position = activeAssetStep.position ?: return
+fun DemoPresentationIntro(controller: GuideController) {
+    val activeAssetStep = controller.activeAssetStep ?: return
+    val step = controller.currentStep
 
     val alpha = remember { Animatable(0f) }
-    val (offsetX, offsetZ) = position.toSubspaceOffset()
-
     LaunchedEffect(activeAssetStep.id) {
         val animation = activeAssetStep.animation
         val durationMs = animation?.durationMs ?: 0
@@ -86,23 +71,18 @@ fun PresentationAssetCard(controller: GuideController) {
         }
     }
 
-    // fade_out leaves the card at alpha 0 -- stop rendering it at all once it's fully gone, same
-    // as any other closed presentation element.
-    if (step.animation?.effect == "fade_out" && step.id == activeAssetStep.id && alpha.value <= 0f) return
-
-    Subspace {
-        SpatialPanel(modifier = SubspaceModifier.offset(x = offsetX, z = offsetZ).width(220.dp)) {
-            Surface(
-                modifier = Modifier.alpha(alpha.value).widthIn(max = 220.dp),
-                color = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ) {
-                Text(
-                    "Elonn",
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.padding(com.elonn.androidxr.ElonnSpacing.sm),
-                )
-            }
+    Column(modifier = Modifier.padding(com.elonn.androidxr.ElonnSpacing.sm)) {
+        Text(
+            "Elonn",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.alpha(alpha.value),
+        )
+        step?.narration?.let { narration ->
+            Text(
+                narration.text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = com.elonn.androidxr.ElonnSpacing.sm),
+            )
         }
     }
 }
@@ -110,12 +90,15 @@ fun PresentationAssetCard(controller: GuideController) {
 /**
  * The current beat's own narration text, if it has one -- shown in Entry's body (same slot
  * Demo.kt's DemoInstructionBanner occupied), the one place guaranteed visible in both Home and
- * Full Space. No "Begin" control: unlike the old hidden adb-only walkthrough, this sequence starts
- * automatically the moment its demo.presentation Object appears, and has no per-beat instruction
- * text to read separately from the narration itself -- captions, not directions.
+ * Full Space once the welcome phase is over. Silent while [GuideController.activeAssetStep] is
+ * non-null: that narration already shows once, inside [DemoPresentationIntro], never here too.
+ * No "Begin" control: the sequence starts the moment the member opens the demo.presentation
+ * Finding, and has no per-beat instruction text to read separately from the narration itself --
+ * captions, not directions.
  */
 @Composable
 fun PresentationNarrationBanner(controller: GuideController, modifier: Modifier = Modifier) {
+    if (controller.activeAssetStep != null) return
     val step = controller.currentStep ?: return
     val text = step.narration?.text ?: return
     Surface(

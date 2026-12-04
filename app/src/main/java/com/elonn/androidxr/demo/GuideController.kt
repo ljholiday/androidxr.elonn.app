@@ -1,5 +1,6 @@
 package com.elonn.androidxr.demo
 
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,11 +14,13 @@ import org.json.JSONObject
 
 /**
  * Drives one presentation.sequence (decision.androidxr_guided_walkthrough_20261204, supersedes
- * decision.androidxr_presentation_sequence_architecture_20261203, agents.elonn.com #914) once its
- * owning demo.presentation Object appears in an ordinary RuntimeState. Demo is reached the same
- * way any other Service is, through the member's own request resolved by Conductor's ordinary
- * Model-based selection -- onNewState() below only starts INTERPRETING a sequence once it is
- * already there; this Runtime never invents the canonical fact that a demonstration is wanted.
+ * decision.androidxr_presentation_sequence_architecture_20261203, agents.elonn.com #914). Demo is
+ * reached the same way any other Service is, through the member's own request resolved by
+ * Conductor's ordinary Model-based selection -- this Runtime never invents the canonical fact
+ * that a demonstration is wanted. The sequence does NOT start merely because its demo.presentation
+ * Object appears as a search result (explicit correction this session: a member searching for the
+ * demo is not consent to launch it) -- it starts only when the member actually opens that Finding,
+ * the same ordinary open gesture as any other Object, handled in onObjectOpened() below.
  *
  * Unlike the superseded PresentationController, a beat never carries an operation_invocation and
  * this controller never dispatches one of its own: it only *observes* real member interaction
@@ -43,7 +46,20 @@ class GuideController(
     val isActive: Boolean
         get() = currentStep != null
 
+    /** The demo.presentation Object currently driving [sequence], if any -- the one Carry Object
+     * whose own body renders this controller's welcome content directly (see MainActivity.kt's
+     * CarryObjectBodyContent), never a second floating element elsewhere. */
+    val activeObjectId: String?
+        get() = consumedObjectId
+
+    /** The most recent asset-targeting beat at or before the current one, if any -- while this is
+     * non-null the sequence is still in its welcome/intro phase, and Entry's own narration banner
+     * (PresentationNarrationBanner) stays silent so the welcome content is never shown twice. */
+    val activeAssetStep: PresentationStep?
+        get() = sequence?.steps?.take(currentStepIndex + 1)?.lastOrNull { it.target?.kind == "asset" }
+
     private var consumedObjectId: String? = null
+    private var lastState: RuntimeState? = null
     private var timerJob: Job? = null
     private var narrator: DemoNarrator? = null
 
@@ -51,15 +67,10 @@ class GuideController(
         this.narrator = narrator
     }
 
-    /** Called with every fresh RuntimeState (ElonnApp's own performCall result), same as any other Object/Finding observer. */
+    /** Called with every fresh RuntimeState (ElonnApp's own performCall result) -- only cached for
+     * later lookup in onObjectOpened(); never starts anything on its own. */
     fun onNewState(state: RuntimeState) {
-        if (isActive) return // one sequence at a time; already running
-        val candidate = state.objectsById.values.firstOrNull { it.type == "demo.presentation" } ?: return
-        if (candidate.id == consumedObjectId) return // already played this exact Object once
-        val parsed = parsePresentationSequence(candidate, state) ?: return
-        consumedObjectId = candidate.id
-        sequence = parsed
-        enterStep(0)
+        lastState = state
     }
 
     /** Entry's search box was submitted -- fires regardless of what, if anything, comes back. */
@@ -68,15 +79,25 @@ class GuideController(
     }
 
     /**
-     * A Finding, marker, or other result was opened. Classified generically from the opened
-     * Object's own already-known fields -- never from a pre-known id -- never a hardcoded
-     * per-Object branch:
+     * A Finding, marker, or other result was opened. Opening THE demo.presentation Object itself,
+     * for the first time, is what starts the sequence (see class doc) -- parsed from whatever
+     * RuntimeState onNewState() last cached, never a separate fetch of its own. Any other opened
+     * Object is classified generically from its own already-known fields -- never from a
+     * pre-known id -- never a hardcoded per-Object branch:
      * - a geographic marker (has `location` -- the only Objects that render as Space markers at
      *   all, since nothing else is selectable in Full Space) is space_marker_selected;
      * - a conversation/thread Object is conversation_opened;
      * - anything else is an ordinary finding_opened.
      */
     fun onObjectOpened(obj: WorldObject) {
+        if (!isActive && obj.type == "demo.presentation" && obj.id != consumedObjectId) {
+            val state = lastState ?: return
+            val parsed = parsePresentationSequence(obj, state) ?: return
+            consumedObjectId = obj.id
+            sequence = parsed
+            enterStep(0)
+            return
+        }
         val action = when {
             obj.location != null -> "space_marker_selected"
             obj.type == "social.thread" || obj.type == "social.conversation" -> "conversation_opened"
@@ -115,7 +136,9 @@ class GuideController(
     }
 
     private fun matchMemberAction(action: String) {
-        val trigger = currentStep?.trigger ?: return
+        val trigger = currentStep?.trigger
+        Log.d("ElonnGuideController", "matchMemberAction($action) currentStep=${currentStep?.id} trigger=$trigger")
+        if (trigger == null) return
         if (trigger.type == "member_action" && trigger.action == action) {
             advance()
         }
