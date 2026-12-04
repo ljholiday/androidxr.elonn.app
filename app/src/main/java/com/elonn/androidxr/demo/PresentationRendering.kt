@@ -50,8 +50,9 @@ import androidx.compose.ui.unit.dp
 /**
  * Manual forward/back controls shown above every beat's own content, in both
  * [DemoPresentationIntro] and [PresentationNarrationBanner] -- a universal fallback for a beat
- * whose natural trigger doesn't fire on real hardware (confirmed live this session for
- * panel_rearranged's gesture-end detection), not a replacement for narration_done/elapsed_time/
+ * whose natural trigger doesn't fire on real hardware (panel_rearranged's gesture-end detection
+ * was the first case found, and was removed entirely rather than kept as dead detection code --
+ * GuideController's own class doc), not a replacement for narration_done/elapsed_time/
  * member_action triggers, which still advance the sequence on their own when they do fire. Back
  * is disabled on the very first beat; Forward has no such guard -- GuideController.onForwardPressed()
  * calling advance() past the last beat is exactly how the sequence already ends on its own.

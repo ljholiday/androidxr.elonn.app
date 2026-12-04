@@ -96,10 +96,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialPanel
-import androidx.xr.compose.subspace.layout.MovePolicy
-import androidx.xr.compose.subspace.layout.ResizePolicy
-import androidx.xr.compose.subspace.layout.SpatialMoveEventType
-import androidx.xr.compose.subspace.layout.SpatialResizeEventType
 import androidx.xr.compose.subspace.layout.SubspaceModifier
 import androidx.xr.compose.subspace.layout.height
 import androidx.xr.compose.subspace.layout.movable
@@ -1095,10 +1091,7 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
         key(obj.id) {
             // A beat never names a specific Object as its own interaction/position target
             // (demo/GuideController.kt's own doc: a beat only reacts to the generic *kind* of
-            // thing the member did) -- so unlike the superseded per-object gating, every panel
-            // here reports a gesture-end rearrangement the same way, and layout always uses the
-            // plain index-based stagger.
-            val presentationController = inputs.presentationController
+            // thing the member did) -- layout always uses the plain index-based stagger.
             val (offsetX, offsetZ) = (index * 40).dp to (index * 40).dp
             Subspace(
                 // +Z is toward the viewer (ArCorePassthrough.kt/ClassicArSpace.kt: -Z is forward/
@@ -1107,17 +1100,7 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                 modifier = SubspaceModifier.offset(x = offsetX, z = offsetZ),
             ) {
                 SpatialPanel(
-                    modifier = SubspaceModifier.width(ObjectWidth)
-                        .movable(
-                            movePolicy = MovePolicy.system(onMove = { event ->
-                                if (event.type == SpatialMoveEventType.End) presentationController.onPanelRearranged()
-                            }),
-                        )
-                        .resizable(
-                            resizePolicy = ResizePolicy.system(onResize = { event ->
-                                if (event.type == SpatialResizeEventType.End) presentationController.onPanelRearranged()
-                            }),
-                        ),
+                    modifier = SubspaceModifier.width(ObjectWidth).movable().resizable(),
                 ) {
                     SpatialFloatingWindow(
                         panelId = obj.id,
@@ -1127,7 +1110,6 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                         canGoBack = state.navigationById[obj.id]?.hasHistory == true,
                         onBack = { inputs.onBack(obj.id) },
                         objectContent = state.objectContent,
-                        onCollapsedChanged = { presentationController.onPanelRearranged() },
                         header = { _, _ -> CarryObjectHeaderTitle(obj, state) },
                         body = { CarryObjectBodyContent(obj, state, inputs, modifier = Modifier.height(ObjectBodyContentHeight)) },
                     )

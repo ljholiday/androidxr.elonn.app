@@ -24,19 +24,24 @@ import org.json.JSONObject
  *
  * Unlike the superseded PresentationController, a beat never carries an operation_invocation and
  * this controller never dispatches one of its own: it only *observes* real member interaction
- * that was already going to happen anyway (a search, a Finding opened, a panel dragged, Full
- * Space entered, an RSVP sent) and advances when the CURRENT beat's own `trigger` matches the
- * generic kind of thing that just occurred -- never a specific Object id. World deliberately
- * never exposes a "what changed" diff (confirmed by reading Composer.php and its own regression
- * test), so every observation method below is called directly from the exact UI callback site
- * that already existed for its own, unrelated reason (MainActivity.kt) -- this controller adds
- * no new native event source.
+ * that was already going to happen anyway (a search, a Finding opened, Full Space entered, an
+ * RSVP sent) and advances when the CURRENT beat's own `trigger` matches the generic kind of
+ * thing that just occurred -- never a specific Object id. World deliberately never exposes a
+ * "what changed" diff (confirmed by reading Composer.php and its own regression test), so every
+ * observation method below is called directly from the exact UI callback site that already
+ * existed for its own, unrelated reason (MainActivity.kt) -- this controller adds no new native
+ * event source.
+ *
+ * A panel_rearranged action (drag/resize/collapse on any open panel) was tried and removed:
+ * confirmed live this session that gesture-end detection does not reliably fire on the real Aura
+ * hardware, across multiple panels and resize attempts. No beat uses it any longer, and
+ * MainActivity.kt's MovePolicy/ResizePolicy/onCollapsedChanged wiring that reported it is gone.
  *
  * Every beat's own rendering (DemoPresentationIntro/PresentationNarrationBanner) also shows an
  * explicit forward/back header, calling onForwardPressed()/onBackPressed() below -- a universal
- * manual fallback, since not every beat's natural trigger has been confirmed to fire reliably on
- * real hardware (panel_rearranged's gesture-end detection, confirmed live this session, does
- * not). This never replaces a beat's own trigger; both paths call the same enterStep()/advance().
+ * manual fallback for any beat whose trigger isn't confirmed to fire reliably on real hardware
+ * (panel_rearranged was the first, not necessarily the last). This never replaces a beat's own
+ * trigger; both paths call the same enterStep()/advance().
  */
 class GuideController(
     private val scope: CoroutineScope,
@@ -130,15 +135,6 @@ class GuideController(
         if (operation.contains("rsvp", ignoreCase = true)) {
             matchMemberAction("event_rsvped")
         }
-    }
-
-    /**
-     * Drag/resize/collapse-at-gesture-end on ANY currently open panel -- generalized from the
-     * superseded controller's single-fixed-id gating. Which object moved is irrelevant to a
-     * beat; only that the member rearranged something.
-     */
-    fun onPanelRearranged() {
-        matchMemberAction("panel_rearranged")
     }
 
     fun onFullSpaceEntered() {
