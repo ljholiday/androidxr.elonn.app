@@ -86,12 +86,9 @@ import com.elonn.androidxr.core.WorldCollection
 import com.elonn.androidxr.core.WorldObject
 import com.elonn.androidxr.core.WorldResource
 import com.elonn.androidxr.demo.DemoNarrator
+import com.elonn.androidxr.demo.GuideController
 import com.elonn.androidxr.demo.PresentationAssetCard
-import com.elonn.androidxr.demo.PresentationController
 import com.elonn.androidxr.demo.PresentationNarrationBanner
-import com.elonn.androidxr.demo.presentationHighlight
-import com.elonn.androidxr.demo.rememberPresentationEntranceAlpha
-import com.elonn.androidxr.demo.toSubspaceOffset
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -243,29 +240,11 @@ private fun ElonnApp() {
         performCall(currentToken, datasetId = null, threadId = null, WorldCallRequest(operation = "world.restore"))
     }
 
-    // Built once performCall exists, since its own dispatch below reuses it exactly like any
-    // ordinary Action button's onDispatch (ElonnApp's own, further down) -- never a second HTTP
-    // path. A step's operation_invocation is relayed verbatim; this Runtime never constructs one
-    // itself (demo/PresentationController.kt's own doc).
+    // A beat never dispatches an Action of its own (demo/GuideController.kt's own doc: beats
+    // only observe real interaction, never cause it) -- so unlike the superseded
+    // PresentationController, this controller takes no dispatch closure at all.
     val presentationController = remember {
-        PresentationController(
-            scope = scope,
-            narrator = demoNarrator,
-            dispatch = { label, operationInvocation ->
-                val currentToken = token
-                val currentState = (screen as? Screen.Space)?.state
-                if (currentToken != null) {
-                    scope.launch {
-                        performCall(
-                            currentToken,
-                            currentState?.datasetId,
-                            currentState?.threadId,
-                            WorldCallRequest(operation = "world.compose", inputText = label, operationInvocation = operationInvocation),
-                        )
-                    }
-                }
-            },
-        )
+        GuideController(scope = scope).also { it.attachNarrator(demoNarrator) }
     }
 
     LaunchedEffect(Unit) {
@@ -339,6 +318,7 @@ private fun ElonnApp() {
             resultsPaneChangedCount = resultsPaneChangedCount,
             presentationController = presentationController,
             onSelect = { objectId, originObjectId ->
+                current.state.objectsById[objectId]?.let { presentationController.onObjectOpened(it) }
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
                     // An Object with its own open Action (one whose real content needs a
@@ -390,6 +370,8 @@ private fun ElonnApp() {
                 }
             },
             onDispatch = { label, operationInvocation, originObjectId ->
+                operationInvocation.optString("operation").takeIf { it.isNotBlank() }
+                    ?.let { presentationController.onActionDispatched(it) }
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
                     performCall(
@@ -442,6 +424,7 @@ private fun ElonnApp() {
                 }
             },
             onSubmitFind = { query ->
+                presentationController.onSearchSubmitted()
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
                     // No current.state.threadId here (real bug, root-caused and fixed the same
@@ -603,7 +586,7 @@ private fun SpaceView(
     state: RuntimeState,
     isBusy: Boolean,
     resultsPaneChangedCount: Int,
-    presentationController: PresentationController,
+    presentationController: GuideController,
     onSelect: (String, String) -> Unit,
     onDispatch: (String, JSONObject, String) -> Unit,
     onClose: (String) -> Unit,
@@ -731,6 +714,7 @@ private fun HeadsetSpaceView(
         if (created != null) {
             created.scene.requestFullSpace()
             inFullSpace = true
+            carry.presentationController.onFullSpaceEntered()
         }
         requestingFullSpace = false
     }
@@ -750,6 +734,7 @@ private fun HeadsetSpaceView(
                         inFullSpace -> {
                             currentSession?.scene?.requestHomeSpace()
                             inFullSpace = false
+                            carry.presentationController.onFullSpaceExited()
                         }
                         !permissionGranted -> permissionLauncher.launch(requiredPermissions)
                         else -> requestingFullSpace = true
@@ -780,7 +765,7 @@ internal data class CarryInputs(
     val state: RuntimeState,
     val isBusy: Boolean,
     val resultsPaneChangedCount: Int,
-    val presentationController: PresentationController,
+    val presentationController: GuideController,
     // (objectId, originObjectId) -- originObjectId is the already-open Carry Object this
     // selection happened inside, or "" from a bare Results-pane Finding/Space marker. See
     // CarryObjectBodyContent, which is the one place that binds it to a non-empty obj.id.
@@ -1088,6 +1073,7 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                         { id -> inputs.onSelect(id, "") },
                         inputs.onSubmitFind,
                         listModifier = Modifier.height(EntryFindingsListHeight).fillMaxWidth(),
+                        suggestedPrompt = inputs.presentationController.currentStep?.suggestedPrompt?.text,
                     )
                 },
             )
@@ -1098,24 +1084,13 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
 
     carryObjects.forEachIndexed { index, obj ->
         key(obj.id) {
-            // The current presentation step (if any) only ever names ONE object as its own
-            // interaction/highlight/position target at a time -- not every later one -- so only
-            // that object's panel gets the observer policies below; every other window keeps the
-            // plain defaults. Generalizes Demo.kt's old isTrackedByDemo/trackedObjectId (a single
-            // fixed field) to read whichever object the CURRENT step's own data names.
+            // A beat never names a specific Object as its own interaction/position target
+            // (demo/GuideController.kt's own doc: a beat only reacts to the generic *kind* of
+            // thing the member did) -- so unlike the superseded per-object gating, every panel
+            // here reports a gesture-end rearrangement the same way, and layout always uses the
+            // plain index-based stagger.
             val presentationController = inputs.presentationController
-            val presentationStep = presentationController.currentStep
-            val isTrackedForInteraction = presentationStep?.progression?.type == "member_interaction" &&
-                presentationStep.interaction?.target?.ref == obj.id
-            val isHighlighted = presentationStep?.target?.ref == obj.id && presentationStep.animation?.effect == "outline_pulse"
-            val entranceAlpha = rememberPresentationEntranceAlpha(obj.id, presentationStep)
-            // A step's own position (meters, member-relative) overrides the default index-based
-            // stagger only for the object it currently targets -- every other window keeps the
-            // plain default, same as the interaction/highlight gating above.
-            val presentationOffset = presentationStep
-                ?.takeIf { it.target?.ref == obj.id }
-                ?.position?.toSubspaceOffset()
-            val (offsetX, offsetZ) = presentationOffset ?: ((index * 40).dp to (index * 40).dp)
+            val (offsetX, offsetZ) = (index * 40).dp to (index * 40).dp
             Subspace(
                 // +Z is toward the viewer (ArCorePassthrough.kt/ClassicArSpace.kt: -Z is forward/
                 // away), so each later-opened window must get an increasing POSITIVE z to land in
@@ -1125,22 +1100,14 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                 SpatialPanel(
                     modifier = SubspaceModifier.width(ObjectWidth)
                         .movable(
-                            movePolicy = if (isTrackedForInteraction) {
-                                MovePolicy.system(onMove = { event ->
-                                    if (event.type == SpatialMoveEventType.End) presentationController.onInteraction(obj.id, "drag")
-                                })
-                            } else {
-                                MovePolicy.Default
-                            },
+                            movePolicy = MovePolicy.system(onMove = { event ->
+                                if (event.type == SpatialMoveEventType.End) presentationController.onPanelRearranged()
+                            }),
                         )
                         .resizable(
-                            resizePolicy = if (isTrackedForInteraction) {
-                                ResizePolicy.system(onResize = { event ->
-                                    if (event.type == SpatialResizeEventType.End) presentationController.onInteraction(obj.id, "resize")
-                                })
-                            } else {
-                                ResizePolicy.Default
-                            },
+                            resizePolicy = ResizePolicy.system(onResize = { event ->
+                                if (event.type == SpatialResizeEventType.End) presentationController.onPanelRearranged()
+                            }),
                         ),
                 ) {
                     SpatialFloatingWindow(
@@ -1151,8 +1118,7 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                         canGoBack = state.navigationById[obj.id]?.hasHistory == true,
                         onBack = { inputs.onBack(obj.id) },
                         objectContent = state.objectContent,
-                        onCollapsedChanged = if (isTrackedForInteraction) ({ presentationController.onInteraction(obj.id, "collapse") }) else null,
-                        modifier = Modifier.alpha(entranceAlpha).presentationHighlight(isHighlighted),
+                        onCollapsedChanged = { presentationController.onPanelRearranged() },
                         header = { _, _ -> CarryObjectHeaderTitle(obj, state) },
                         body = { CarryObjectBodyContent(obj, state, inputs, modifier = Modifier.height(ObjectBodyContentHeight)) },
                     )
@@ -1194,7 +1160,7 @@ private fun EntryResultsWindow(
     onSubmitFind: (String) -> Unit,
     onClearResults: () -> Unit,
     spaceToggle: SpaceToggle? = null,
-    presentationController: PresentationController,
+    presentationController: GuideController,
 ) {
     var query by remember { mutableStateOf("") }
 
@@ -1219,7 +1185,10 @@ private fun EntryResultsWindow(
             // means this is never a second floating element with its own, separately-contested
             // position -- there is only ever the one panel.
             PresentationNarrationBanner(presentationController, modifier = Modifier.fillMaxWidth())
-            EntryBodyContent(state, findings, isBusy, query, { query = it }, onSelect, onSubmitFind)
+            EntryBodyContent(
+                state, findings, isBusy, query, { query = it }, onSelect, onSubmitFind,
+                suggestedPrompt = presentationController.currentStep?.suggestedPrompt?.text,
+            )
         },
     )
 }
@@ -1278,6 +1247,11 @@ private fun ColumnScope.EntryBodyContent(
     onSelect: (String) -> Unit,
     onSubmitFind: (String) -> Unit,
     listModifier: Modifier = Modifier.weight(1f).fillMaxWidth(),
+    // The current beat's own suggested_prompt (demo.elonn.local's presentation.sequence
+    // Resource doc) -- a nudge shown as Entry's own placeholder, never text this Runtime
+    // submits on the member's behalf. Null outside an active beat with one, or with no active
+    // sequence at all, which is the ordinary case -- Entry's real default placeholder wins then.
+    suggestedPrompt: String? = null,
 ) {
     // dataset.md: World resolves one status (severity + message) per
     // Dataset; the Runtime renders exactly that, not its own derived
@@ -1325,7 +1299,7 @@ private fun ColumnScope.EntryBodyContent(
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            placeholder = { Text(state.findContent.placeholder) },
+            placeholder = { Text(suggestedPrompt ?: state.findContent.placeholder) },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )

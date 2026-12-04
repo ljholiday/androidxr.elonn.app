@@ -55,10 +55,10 @@ class DemoNarrator(context: Context) {
     }
 
     /**
-     * Speaks one step's narration text. onDone fires exactly once, on TextToSpeech's own onDone
-     * (or onError, so a playback failure never stalls PresentationController's progression) --
-     * never a timer guess at how long speech will take. If the engine never initialized, onDone
-     * fires immediately so the sequence's own progression still advances without audio.
+     * Speaks one beat's narration text. onDone fires exactly once, on TextToSpeech's own onDone
+     * (or onError, so a playback failure never stalls GuideController's advance) -- never a timer
+     * guess at how long speech will take. If the engine never initialized, onDone fires
+     * immediately so the sequence still advances without audio.
      */
     fun speak(text: String, language: String, onDone: () -> Unit) {
         if (!isReady) {
