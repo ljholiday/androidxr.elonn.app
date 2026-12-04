@@ -120,7 +120,15 @@ class WorldClient(
                         put("pointer_input", true)
                         put("stereo_rendering", false)
                         put("headset_mode", renderer == "headset")
-                        put("spatial_ui", false)
+                        // Real spatial UI chrome (animated placement, pulsing highlight, native
+                        // move/resize gesture observation -- demo/PresentationRendering.kt) is
+                        // actually implemented now -- this was correctly false while none of that
+                        // existed (confirmed by grep before it was built), but leaving it false now
+                        // under-reports real capability and keeps demo.elonn.local's
+                        // presentation.sequence permanently unservable to this Runtime. Gated to
+                        // headset the same way headset_mode is: the phone presentation never
+                        // implemented these primitives and isn't claiming to here.
+                        put("spatial_ui", renderer == "headset")
                         put("hand_input", false)
                     })
                 })
