@@ -3,10 +3,10 @@ package com.elonn.androidxr.demo
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -94,7 +94,9 @@ fun DemoPresentationIntro(controller: GuideController) {
  * non-null: that narration already shows once, inside [DemoPresentationIntro], never here too.
  * No "Begin" control: the sequence starts the moment the member opens the demo.presentation
  * Finding, and has no per-beat instruction text to read separately from the narration itself --
- * captions, not directions.
+ * captions, not directions. The one exception is a continue_button-triggered beat (see
+ * [GuideController]'s class doc): there, advancing depends on an explicit tap here rather than
+ * on detecting the member's own action, so a Continue control renders below the narration.
  */
 @Composable
 fun PresentationNarrationBanner(controller: GuideController, modifier: Modifier = Modifier) {
@@ -107,8 +109,16 @@ fun PresentationNarrationBanner(controller: GuideController, modifier: Modifier 
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         shape = RoundedCornerShape(com.elonn.androidxr.ElonnRadius.panel),
     ) {
-        Row(modifier = Modifier.padding(com.elonn.androidxr.ElonnSpacing.sm)) {
+        Column(modifier = Modifier.padding(com.elonn.androidxr.ElonnSpacing.sm)) {
             Text(text, style = MaterialTheme.typography.bodyMedium)
+            if (step.trigger?.type == "continue_button") {
+                Button(
+                    onClick = { controller.onContinuePressed() },
+                    modifier = Modifier.padding(top = com.elonn.androidxr.ElonnSpacing.sm),
+                ) {
+                    Text("Continue")
+                }
+            }
         }
     }
 }

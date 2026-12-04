@@ -31,6 +31,12 @@ import org.json.JSONObject
  * test), so every observation method below is called directly from the exact UI callback site
  * that already existed for its own, unrelated reason (MainActivity.kt) -- this controller adds
  * no new native event source.
+ *
+ * One beat (demo.elonn.local's beat.arrange_panels) uses a trigger.type of continue_button
+ * instead of member_action: an explicit, member-pressed control (see onContinuePressed() and
+ * PresentationNarrationBanner), used only where the natural interaction a beat would otherwise
+ * key off can't be reliably detected on-device. panel_rearranged remains a real, recognized
+ * action for any future beat that wants it; this one no longer gates on it.
  */
 class GuideController(
     private val scope: CoroutineScope,
@@ -133,6 +139,20 @@ class GuideController(
 
     fun onFullSpaceExited() {
         matchMemberAction("full_space_exited")
+    }
+
+    /**
+     * The member tapped Entry's explicit Continue control (PresentationNarrationBanner),
+     * rendered only while the current beat's trigger.type is continue_button. Confirmed live
+     * this session that gesture-end detection for panel_rearranged does not reliably fire on the
+     * real Aura hardware across repeated move/resize attempts on multiple panels -- this is the
+     * fallback for a beat whose natural trigger can't be trusted, not a replacement for
+     * member_action triggers in general.
+     */
+    fun onContinuePressed() {
+        if (currentStep?.trigger?.type == "continue_button") {
+            advance()
+        }
     }
 
     private fun matchMemberAction(action: String) {
