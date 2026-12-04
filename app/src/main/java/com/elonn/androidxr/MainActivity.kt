@@ -47,6 +47,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -57,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -83,6 +85,13 @@ import com.elonn.androidxr.core.WorldClient
 import com.elonn.androidxr.core.WorldCollection
 import com.elonn.androidxr.core.WorldObject
 import com.elonn.androidxr.core.WorldResource
+import com.elonn.androidxr.demo.DemoNarrator
+import com.elonn.androidxr.demo.PresentationAssetCard
+import com.elonn.androidxr.demo.PresentationController
+import com.elonn.androidxr.demo.PresentationNarrationBanner
+import com.elonn.androidxr.demo.presentationHighlight
+import com.elonn.androidxr.demo.rememberPresentationEntranceAlpha
+import com.elonn.androidxr.demo.toSubspaceOffset
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,6 +99,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialPanel
+import androidx.xr.compose.subspace.layout.MovePolicy
+import androidx.xr.compose.subspace.layout.ResizePolicy
+import androidx.xr.compose.subspace.layout.SpatialMoveEventType
+import androidx.xr.compose.subspace.layout.SpatialResizeEventType
 import androidx.xr.compose.subspace.layout.SubspaceModifier
 import androidx.xr.compose.subspace.layout.height
 import androidx.xr.compose.subspace.layout.movable
@@ -162,6 +175,8 @@ private const val DefaultRadiusMeters = 500
 @Composable
 private fun ElonnApp() {
     val context = LocalContext.current
+    val demoNarrator = remember { DemoNarrator(context) }
+    DisposableEffect(Unit) { onDispose { demoNarrator.shutdown() } }
     val auth = remember { AuthClient() }
     val world = remember {
         WorldClient(renderer = if (usesSpatialSpacePresentation(context)) "headset" else "phone")
@@ -228,6 +243,31 @@ private fun ElonnApp() {
         performCall(currentToken, datasetId = null, threadId = null, WorldCallRequest(operation = "world.restore"))
     }
 
+    // Built once performCall exists, since its own dispatch below reuses it exactly like any
+    // ordinary Action button's onDispatch (ElonnApp's own, further down) -- never a second HTTP
+    // path. A step's operation_invocation is relayed verbatim; this Runtime never constructs one
+    // itself (demo/PresentationController.kt's own doc).
+    val presentationController = remember {
+        PresentationController(
+            scope = scope,
+            narrator = demoNarrator,
+            dispatch = { label, operationInvocation ->
+                val currentToken = token
+                val currentState = (screen as? Screen.Space)?.state
+                if (currentToken != null) {
+                    scope.launch {
+                        performCall(
+                            currentToken,
+                            currentState?.datasetId,
+                            currentState?.threadId,
+                            WorldCallRequest(operation = "world.compose", inputText = label, operationInvocation = operationInvocation),
+                        )
+                    }
+                }
+            },
+        )
+    }
+
     LaunchedEffect(Unit) {
         val stored = tokenStore.load()
         if (stored != null) {
@@ -288,10 +328,16 @@ private fun ElonnApp() {
                 }
             }
         }
-        is Screen.Space -> SpaceView(
+        is Screen.Space -> {
+            // Same observer-only relationship every other part of this Runtime has to a fresh
+            // RuntimeState -- demo.presentation is just another Object type, never fetched by a
+            // call of its own (presentationController's own doc for why).
+            LaunchedEffect(current.state.datasetId) { presentationController.onNewState(current.state) }
+            SpaceView(
             state = current.state,
             isBusy = isBusy,
             resultsPaneChangedCount = resultsPaneChangedCount,
+            presentationController = presentationController,
             onSelect = { objectId, originObjectId ->
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
@@ -424,7 +470,8 @@ private fun ElonnApp() {
                     resultsPaneChangedCount++
                 }
             },
-        )
+            )
+        }
     }
 }
 
@@ -556,6 +603,7 @@ private fun SpaceView(
     state: RuntimeState,
     isBusy: Boolean,
     resultsPaneChangedCount: Int,
+    presentationController: PresentationController,
     onSelect: (String, String) -> Unit,
     onDispatch: (String, JSONObject, String) -> Unit,
     onClose: (String) -> Unit,
@@ -583,6 +631,7 @@ private fun SpaceView(
         state = state,
         isBusy = isBusy,
         resultsPaneChangedCount = resultsPaneChangedCount,
+        presentationController = presentationController,
         onSelect = onSelect,
         onDispatch = onDispatch,
         onClose = onClose,
@@ -731,6 +780,7 @@ internal data class CarryInputs(
     val state: RuntimeState,
     val isBusy: Boolean,
     val resultsPaneChangedCount: Int,
+    val presentationController: PresentationController,
     // (objectId, originObjectId) -- originObjectId is the already-open Carry Object this
     // selection happened inside, or "" from a bare Results-pane Finding/Space marker. See
     // CarryObjectBodyContent, which is the one place that binds it to a non-empty obj.id.
@@ -796,6 +846,7 @@ internal fun CarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = null) {
                 onSubmitFind = inputs.onSubmitFind,
                 onClearResults = inputs.onClearResults,
                 spaceToggle = spaceToggle,
+                presentationController = inputs.presentationController,
             )
 
             carryObjects.forEachIndexed { index, obj ->
@@ -1024,6 +1075,13 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                     EntryHeaderContent(state, state.findings, collapsed, toggleCollapsed, query, { query = it }, inputs.onClearResults, spaceToggle)
                 },
                 body = {
+                    // Rendered as part of Entry's own body, not a separate floating panel: a
+                    // second independent Subspace/SpatialPanel has no fixed depth relationship
+                    // to Entry's (confirmed live -- Entry's own pose can be member-repositioned
+                    // and persists, so a hardcoded z offset on a freshly spawned panel has no
+                    // reliable way to out-guess it and land in front). Living inside Entry's own
+                    // panel means it is always at Entry's own depth, never behind it.
+                    PresentationNarrationBanner(inputs.presentationController, modifier = Modifier.fillMaxWidth())
                     EntryBodyContent(
                         state, state.findings, inputs.isBusy, query, { query = it },
                         // A Results-pane Finding is never inside an already-open Carry Object.
@@ -1036,16 +1094,54 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
         }
     }
 
+    PresentationAssetCard(inputs.presentationController)
+
     carryObjects.forEachIndexed { index, obj ->
         key(obj.id) {
+            // The current presentation step (if any) only ever names ONE object as its own
+            // interaction/highlight/position target at a time -- not every later one -- so only
+            // that object's panel gets the observer policies below; every other window keeps the
+            // plain defaults. Generalizes Demo.kt's old isTrackedByDemo/trackedObjectId (a single
+            // fixed field) to read whichever object the CURRENT step's own data names.
+            val presentationController = inputs.presentationController
+            val presentationStep = presentationController.currentStep
+            val isTrackedForInteraction = presentationStep?.progression?.type == "member_interaction" &&
+                presentationStep.interaction?.target?.ref == obj.id
+            val isHighlighted = presentationStep?.target?.ref == obj.id && presentationStep.animation?.effect == "outline_pulse"
+            val entranceAlpha = rememberPresentationEntranceAlpha(obj.id, presentationStep)
+            // A step's own position (meters, member-relative) overrides the default index-based
+            // stagger only for the object it currently targets -- every other window keeps the
+            // plain default, same as the interaction/highlight gating above.
+            val presentationOffset = presentationStep
+                ?.takeIf { it.target?.ref == obj.id }
+                ?.position?.toSubspaceOffset()
+            val (offsetX, offsetZ) = presentationOffset ?: ((index * 40).dp to (index * 40).dp)
             Subspace(
                 // +Z is toward the viewer (ArCorePassthrough.kt/ClassicArSpace.kt: -Z is forward/
                 // away), so each later-opened window must get an increasing POSITIVE z to land in
                 // front of earlier ones, not behind them.
-                modifier = SubspaceModifier.offset(x = (index * 40).dp, z = (index * 40).dp),
+                modifier = SubspaceModifier.offset(x = offsetX, z = offsetZ),
             ) {
                 SpatialPanel(
-                    modifier = SubspaceModifier.width(ObjectWidth).movable().resizable(),
+                    modifier = SubspaceModifier.width(ObjectWidth)
+                        .movable(
+                            movePolicy = if (isTrackedForInteraction) {
+                                MovePolicy.system(onMove = { event ->
+                                    if (event.type == SpatialMoveEventType.End) presentationController.onInteraction(obj.id, "drag")
+                                })
+                            } else {
+                                MovePolicy.Default
+                            },
+                        )
+                        .resizable(
+                            resizePolicy = if (isTrackedForInteraction) {
+                                ResizePolicy.system(onResize = { event ->
+                                    if (event.type == SpatialResizeEventType.End) presentationController.onInteraction(obj.id, "resize")
+                                })
+                            } else {
+                                ResizePolicy.Default
+                            },
+                        ),
                 ) {
                     SpatialFloatingWindow(
                         panelId = obj.id,
@@ -1055,6 +1151,8 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                         canGoBack = state.navigationById[obj.id]?.hasHistory == true,
                         onBack = { inputs.onBack(obj.id) },
                         objectContent = state.objectContent,
+                        onCollapsedChanged = if (isTrackedForInteraction) ({ presentationController.onInteraction(obj.id, "collapse") }) else null,
+                        modifier = Modifier.alpha(entranceAlpha).presentationHighlight(isHighlighted),
                         header = { _, _ -> CarryObjectHeaderTitle(obj, state) },
                         body = { CarryObjectBodyContent(obj, state, inputs, modifier = Modifier.height(ObjectBodyContentHeight)) },
                     )
@@ -1096,6 +1194,7 @@ private fun EntryResultsWindow(
     onSubmitFind: (String) -> Unit,
     onClearResults: () -> Unit,
     spaceToggle: SpaceToggle? = null,
+    presentationController: PresentationController,
 ) {
     var query by remember { mutableStateOf("") }
 
@@ -1116,6 +1215,10 @@ private fun EntryResultsWindow(
             EntryHeaderContent(state, findings, collapsed, toggleCollapsed, query, { query = it }, onClearResults, spaceToggle)
         },
         body = {
+            // Same reasoning as SpatialCarryLayer's Entry body: living inside Entry's own panel
+            // means this is never a second floating element with its own, separately-contested
+            // position -- there is only ever the one panel.
+            PresentationNarrationBanner(presentationController, modifier = Modifier.fillMaxWidth())
             EntryBodyContent(state, findings, isBusy, query, { query = it }, onSelect, onSubmitFind)
         },
     )

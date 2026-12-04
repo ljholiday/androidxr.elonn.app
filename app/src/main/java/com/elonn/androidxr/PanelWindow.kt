@@ -301,6 +301,15 @@ fun SpatialFloatingWindow(
     onBack: (() -> Unit)? = null,
     objectContent: ObjectContent = ObjectContent.Empty,
     expandOnChangeOf: Any? = null,
+    // Observer only, for PresentationController (demo/PresentationController.kt) to gate a step on
+    // a real collapse -- never used to control collapsed state itself, same spirit as movable()/
+    // resizable()'s own onMove/onResize observer callbacks.
+    onCollapsedChanged: (() -> Unit)? = null,
+    // Layered onto this window's own root Column, outside its background/border -- the one way a
+    // caller can decorate a specific window without this Composable knowing why (demo/
+    // PresentationRendering.kt's presentationHighlight()/rememberPresentationEntranceAlpha() are
+    // its only callers so far, but nothing here is Demo-specific).
+    modifier: Modifier = Modifier,
     header: @Composable RowScope.(collapsed: Boolean, toggleCollapsed: () -> Unit) -> Unit,
     body: @Composable ColumnScope.() -> Unit,
 ) {
@@ -317,6 +326,7 @@ fun SpatialFloatingWindow(
     fun toggleCollapsed() {
         collapsed = !collapsed
         persist()
+        onCollapsedChanged?.invoke()
     }
 
     LaunchedEffect(expandOnChangeOf) {
@@ -327,7 +337,7 @@ fun SpatialFloatingWindow(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(ElonnRadius.panel))
             .border(ElonnBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(ElonnRadius.panel)),

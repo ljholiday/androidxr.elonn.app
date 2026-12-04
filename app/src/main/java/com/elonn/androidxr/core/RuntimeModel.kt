@@ -42,6 +42,14 @@ data class WorldResource(
     val kind: String,
     val source: String,
     val label: String,
+    /**
+     * The Resource's own full content, same as WorldObject.content -- href/kind/label below are a
+     * media-resource-only convenience projection, not the whole shape; any consumer whose Resource
+     * type carries its own structured content (e.g. demo.elonn.local's presentation.sequence,
+     * PresentationStep.kt's parsePresentationSequence()) reads it from here, never adds its own
+     * narrower field set to this class.
+     */
+    val content: JSONObject = JSONObject(),
 ) {
     val isEmbeddable: Boolean get() = kind == "embed" && source.isNotBlank()
     // resource.md, Preview presentation: a Runtime presents a Resource whose own declared
@@ -392,6 +400,7 @@ object RuntimeInterpreter {
                 kind = kind,
                 source = source,
                 label = content.optString("label").ifBlank { content.optString("name") }.ifBlank { id },
+                content = content,
             )
         }
         return result
