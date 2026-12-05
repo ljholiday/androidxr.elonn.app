@@ -55,8 +55,8 @@ private fun DemoNavHeader(controller: GuideController) {
 }
 
 /**
- * The welcome/intro beats' own content (demo.elonn.local's welcome_logo/welcome_narrate/
- * welcome_reveal_entry), rendered as the demo.presentation Object's own Carry body while
+ * The welcome/intro beats' own content (demo.elonn.local's welcome_narrate/welcome_reveal_entry),
+ * rendered as the demo.presentation Object's own Carry body while
  * [GuideController.activeAssetStep] is non-null -- plain inline content, not a separate panel.
  * There is no bundled Elonn wordmark image in this app yet (confirmed: app/src/main/res has no
  * drawable/mipmap resources at all) -- this is an honest placeholder, not a fabricated graphic,
