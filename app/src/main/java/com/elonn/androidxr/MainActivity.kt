@@ -301,8 +301,15 @@ private fun ElonnApp() {
             // Any newly-carried Object with its own content.narration gets spoken once, the
             // moment it appears -- covers both an explicit open and a Next/Back Action bringing
             // a new Object into Carry, since both just produce a fresh RuntimeState the same way.
+            // A container whose in-place step replaced its subject (Composer::navigatedSubject)
+            // never changes its OWN id or content, so what's actually displayed -- and narrated
+            // -- is its current subject when one is set, exactly as CarryObjectBodyContent
+            // resolves it, not the container's own unchanging content.
             LaunchedEffect(current.state.datasetId) {
-                val narratedId = current.state.carry.objectIds.firstOrNull { id ->
+                val effectiveIds = current.state.carry.objectIds.map { id ->
+                    current.state.navigationById[id]?.subject.orEmpty().ifBlank { id }
+                }
+                val narratedId = effectiveIds.firstOrNull { id ->
                     id != lastNarratedObjectId && current.state.objectsById[id]?.content?.optJSONObject("narration") != null
                 }
                 if (narratedId != null) {
@@ -897,16 +904,29 @@ private fun CarryObjectBodyContent(
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
     ) {
-        if (subjectObj != null) {
+        // Whichever Object is actually on screen -- the focused subject, or the container
+        // itself before anything is focused (demo's own first beat, freshly opened). A
+        // step-sequence control (any Action typed "advance_demo" -- a generic convention, not
+        // keyed to demo.elonn specifically) reads top-to-bottom as a toolbar for the whole
+        // Object, so it goes above the content it controls regardless of which branch this is,
+        // unlike an ordinary focused subject's own Actions (a message's Reply, a document's
+        // links), which stay stacked below their content as before.
+        val displayObj = subjectObj ?: obj
+        val isStepSequence = displayObj.actionIds.mapNotNull { state.actionsById[it] }.any { it.type == "advance_demo" }
+        val dispatch: (String, JSONObject) -> Unit = { label, invocation -> inputs.onDispatch(label, invocation, obj.id) }
+        if (isStepSequence) {
+            StepSequenceActions(displayObj, state, onDispatch = dispatch)
+            SingleObjectBody(displayObj = displayObj, containerObj = obj, state = state, inputs = inputs)
+        } else if (subjectObj != null) {
             SingleObjectBody(displayObj = subjectObj, containerObj = obj, state = state, inputs = inputs)
-            ActionLines(subjectObj, state, onDispatch = { label, invocation -> inputs.onDispatch(label, invocation, obj.id) })
+            ActionLines(subjectObj, state, onDispatch = dispatch)
         } else {
             SingleObjectBody(displayObj = obj, containerObj = obj, state = state, inputs = inputs)
             // A member row or Action button rendered inside this already-open Carry Object
             // navigates it in place (originObjectId = obj.id) rather than opening a new one --
             // see CarryInputs.onSelect/onDispatch's own doc.
             MemberContent(obj, state, onSelect = { id -> inputs.onSelect(id, obj.id) })
-            ActionLines(obj, state, onDispatch = { label, invocation -> inputs.onDispatch(label, invocation, obj.id) })
+            ActionLines(obj, state, onDispatch = dispatch)
         }
     }
 }
@@ -1628,6 +1648,35 @@ private fun MemberContent(obj: WorldObject, state: RuntimeState, onSelect: (Stri
         }
         for (member in memberObjects) {
             if (shown.add(member.id)) ObjectRow(member, state, onSelect)
+        }
+    }
+}
+
+/**
+ * A step-sequence control's own Actions (any typed "advance_demo"), laid out as one tight
+ * horizontal row -- ActionLines' Column stacks each Action on its own line, which reads fine
+ * for an arbitrary-length list but leaves a wide, loose gap between just two controls like
+ * Back/Next that read as a single toolbar.
+ */
+@Composable
+private fun StepSequenceActions(obj: WorldObject, state: RuntimeState, onDispatch: (String, JSONObject) -> Unit) {
+    val actions = obj.actionIds.mapNotNull { state.actionsById[it] }
+    Row(
+        modifier = Modifier.padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (action in actions) {
+            when {
+                action.isSimpleAction -> TextButton(onClick = { onDispatch(action.label, action.operationInvocation!!) }) { Text(action.label) }
+                action.needsForm -> ActionForm(action, state.formContent, onDispatch)
+                !action.enabled -> Column {
+                    Text(action.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
+                    if (action.reason.isNotBlank()) {
+                        Text(action.reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
+                    }
+                }
+            }
         }
     }
 }
