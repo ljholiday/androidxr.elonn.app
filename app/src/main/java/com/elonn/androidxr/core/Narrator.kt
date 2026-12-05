@@ -1,4 +1,4 @@
-package com.elonn.androidxr.demo
+package com.elonn.androidxr.core
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
@@ -7,15 +7,15 @@ import android.util.Log
 import java.util.Locale
 import java.util.UUID
 
-private const val TAG = "ElonnDemoNarrator"
+private const val TAG = "ElonnNarrator"
 
 /**
  * The on-device TTS engine is free to guess pronunciation on an invented word, and the English
- * voice reads "Elonn" as "Ellen". Respelling only the text sent to the engine -- never the
- * narration's own displayed/written text, which stays "Elonn" everywhere
- * (PresentationNarrationBanner, DemoPresentationIntro) -- fixes the sound without changing what
- * anyone reads. Locale-specific: "EE-lohn" by default, "EH-lohn" for Latin American Spanish (no
- * es-* beat exists yet, but the mapping is ready for one).
+ * voice reads "Elonn" as "Ellen". Respelling only the text sent to the engine -- never any
+ * narration's own displayed/written text, which stays "Elonn" everywhere it's read on screen --
+ * fixes the sound without changing what anyone reads. Locale-specific: "EE-lohn" by default,
+ * "EH-lohn" for Latin American Spanish (no es-* narration exists yet, but the mapping is ready
+ * for one).
  */
 private val ELONN_WORD_REGEX = Regex("(?i)\\belonn\\b")
 
@@ -26,7 +26,9 @@ private fun respellForSpeech(text: String, language: String): String {
 
 /**
  * Wraps on-device android.speech.tts.TextToSpeech: narration is spoken on-device, not
- * pre-recorded audio; no media3/ExoPlayer anywhere in this app.
+ * pre-recorded audio; no media3/ExoPlayer anywhere in this app. A general Runtime primitive --
+ * any Object's own content.narration gets spoken when it appears (ElonnApp's own narration
+ * effect), not something keyed to any one Service.
  *
  * Whether the real XREAL Aura ships a working TTS engine at all is unverified. The Android TTS
  * API guarantees nothing about engine availability -- TextToSpeech.onInit reporting ERROR
@@ -35,7 +37,7 @@ private fun respellForSpeech(text: String, language: String): String {
  * captions-only) for an unconfirmed failure mode -- that is the user's call to make, not this
  * Runtime's to guess at.
  */
-class DemoNarrator(context: Context) {
+class Narrator(context: Context) {
     private var isReady = false
 
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
@@ -59,8 +61,8 @@ class DemoNarrator(context: Context) {
         })
     }
 
-    /** Speaks one beat's narration text. The sequence advances independently of this -- the
-     * member moves forward regardless of whether or when speech finishes. */
+    /** Speaks one piece of narration text. Whatever is showing it on screen advances or changes
+     * independently of this -- nothing in this Runtime waits for speech to finish. */
     fun speak(text: String, language: String) {
         if (!isReady) return
         val locale = runCatching { Locale.forLanguageTag(language) }.getOrDefault(Locale.US)

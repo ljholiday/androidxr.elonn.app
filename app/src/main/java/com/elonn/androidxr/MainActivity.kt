@@ -85,10 +85,7 @@ import com.elonn.androidxr.core.WorldClient
 import com.elonn.androidxr.core.WorldCollection
 import com.elonn.androidxr.core.WorldObject
 import com.elonn.androidxr.core.WorldResource
-import com.elonn.androidxr.demo.DemoNarrator
-import com.elonn.androidxr.demo.GuideController
-import com.elonn.androidxr.demo.DemoPresentationIntro
-import com.elonn.androidxr.demo.PresentationNarrationBanner
+import com.elonn.androidxr.core.Narrator
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -168,8 +165,12 @@ private const val DefaultRadiusMeters = 500
 @Composable
 private fun ElonnApp() {
     val context = LocalContext.current
-    val demoNarrator = remember { DemoNarrator(context) }
-    DisposableEffect(Unit) { onDispose { demoNarrator.shutdown() } }
+    val narrator = remember { Narrator(context) }
+    DisposableEffect(Unit) { onDispose { narrator.shutdown() } }
+    // Any Object's own content.narration gets spoken when it first appears in Carry -- a general
+    // Runtime primitive (Narrator.kt's own class doc), not something keyed to any one Service.
+    // Deduped by object id so a re-render of the same carried Object never re-triggers it.
+    var lastNarratedObjectId by remember { mutableStateOf<String?>(null) }
     val auth = remember { AuthClient() }
     val world = remember {
         WorldClient(renderer = if (usesSpatialSpacePresentation(context)) "headset" else "phone")
@@ -236,12 +237,6 @@ private fun ElonnApp() {
         performCall(currentToken, datasetId = null, threadId = null, WorldCallRequest(operation = "world.restore"))
     }
 
-    // A beat never dispatches an Action of its own (demo/GuideController.kt's own doc) -- this
-    // controller takes no dispatch closure at all.
-    val presentationController = remember {
-        GuideController().also { it.attachNarrator(demoNarrator) }
-    }
-
     LaunchedEffect(Unit) {
         val stored = tokenStore.load()
         if (stored != null) {
@@ -303,17 +298,24 @@ private fun ElonnApp() {
             }
         }
         is Screen.Space -> {
-            // Same observer-only relationship every other part of this Runtime has to a fresh
-            // RuntimeState -- demo.presentation is just another Object type, never fetched by a
-            // call of its own (presentationController's own doc for why).
-            LaunchedEffect(current.state.datasetId) { presentationController.onNewState(current.state) }
+            // Any newly-carried Object with its own content.narration gets spoken once, the
+            // moment it appears -- covers both an explicit open and a Next/Back Action bringing
+            // a new Object into Carry, since both just produce a fresh RuntimeState the same way.
+            LaunchedEffect(current.state.datasetId) {
+                val narratedId = current.state.carry.objectIds.firstOrNull { id ->
+                    id != lastNarratedObjectId && current.state.objectsById[id]?.content?.optJSONObject("narration") != null
+                }
+                if (narratedId != null) {
+                    val narration = current.state.objectsById[narratedId]!!.content.getJSONObject("narration")
+                    narrator.speak(narration.optString("text"), narration.optString("language").ifBlank { "en-US" })
+                    lastNarratedObjectId = narratedId
+                }
+            }
             SpaceView(
             state = current.state,
             isBusy = isBusy,
             resultsPaneChangedCount = resultsPaneChangedCount,
-            presentationController = presentationController,
             onSelect = { objectId, originObjectId ->
-                current.state.objectsById[objectId]?.let { presentationController.onObjectOpened(it) }
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
                     // An Object with its own open Action (one whose real content needs a
@@ -578,7 +580,6 @@ private fun SpaceView(
     state: RuntimeState,
     isBusy: Boolean,
     resultsPaneChangedCount: Int,
-    presentationController: GuideController,
     onSelect: (String, String) -> Unit,
     onDispatch: (String, JSONObject, String) -> Unit,
     onClose: (String) -> Unit,
@@ -606,7 +607,6 @@ private fun SpaceView(
         state = state,
         isBusy = isBusy,
         resultsPaneChangedCount = resultsPaneChangedCount,
-        presentationController = presentationController,
         onSelect = onSelect,
         onDispatch = onDispatch,
         onClose = onClose,
@@ -748,6 +748,17 @@ private fun HeadsetSpaceView(
 }
 
 /**
+ * Any carried Object's own content.suggested_prompt.text, for Entry's placeholder -- a general
+ * Runtime primitive (the same category as Narrator's content.narration), not something keyed to
+ * any one Service. Null when nothing currently carried declares one, so Entry falls back to its
+ * own ordinary placeholder.
+ */
+private fun carrySuggestedPrompt(carryObjects: List<WorldObject>): String? =
+    carryObjects.firstNotNullOfOrNull { obj ->
+        obj.content.optJSONObject("suggested_prompt")?.optString("text")?.takeIf { it.isNotBlank() }
+    }
+
+/**
  * Everything the Carry layer renders, passed as one value. The headset hosts Carry in a separate
  * panel, so its content must observe these inputs as they change rather than capture a snapshot.
  */
@@ -755,7 +766,6 @@ internal data class CarryInputs(
     val state: RuntimeState,
     val isBusy: Boolean,
     val resultsPaneChangedCount: Int,
-    val presentationController: GuideController,
     // (objectId, originObjectId) -- originObjectId is the already-open Carry Object this
     // selection happened inside, or "" from a bare Results-pane Finding/Space marker. See
     // CarryObjectBodyContent, which is the one place that binds it to a non-empty obj.id.
@@ -821,7 +831,6 @@ internal fun CarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = null) {
                 onSubmitFind = inputs.onSubmitFind,
                 onClearResults = inputs.onClearResults,
                 spaceToggle = spaceToggle,
-                presentationController = inputs.presentationController,
             )
 
             carryObjects.forEachIndexed { index, obj ->
@@ -878,18 +887,6 @@ private fun CarryObjectBodyContent(
     // entry.subject is set is currently navigated into that one member (world.focus_member) --
     // show that member's own content in place of the member list, exactly as a focused document
     // region replaces the region list, with the SAME Back control (hasHistory) returning to it.
-    // The demo.presentation Object currently driving the guided walkthrough: its own Carry body
-    // IS the current beat's own content (GuideController's class doc) -- no separate floating
-    // element, no generic title/summary first. Once the sequence finishes
-    // (presentationController.isActive false), this falls through to the ordinary rendering
-    // below, same as any other Object.
-    if (obj.type == "demo.presentation" && obj.id == inputs.presentationController.activeObjectId &&
-        inputs.presentationController.isActive
-    ) {
-        DemoPresentationIntro(inputs.presentationController)
-        return
-    }
-
     val subjectId = state.navigationById[obj.id]?.subject.orEmpty()
     val subjectObj = subjectId.takeIf { it.isNotBlank() }?.let { state.objectsById[it] }
 
@@ -1062,23 +1059,13 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                     EntryHeaderContent(state, state.findings, collapsed, toggleCollapsed, query, { query = it }, inputs.onClearResults, spaceToggle)
                 },
                 body = {
-                    // Fallback only: the demo.presentation Object's own panel (the generic
-                    // carryObjects loop below) shows this same content for every beat while it's
-                    // open. This renders only once that panel is absent -- the member closed it,
-                    // or hasn't opened the Guided Walkthrough Finding yet -- so narration and
-                    // Back/Next/End Demo are never lost, and never shown twice.
-                    PresentationNarrationBanner(
-                        inputs.presentationController,
-                        panelOpen = state.carry.objectIds.contains(inputs.presentationController.activeObjectId),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                     EntryBodyContent(
                         state, state.findings, inputs.isBusy, query, { query = it },
                         // A Results-pane Finding is never inside an already-open Carry Object.
                         { id -> inputs.onSelect(id, "") },
                         inputs.onSubmitFind,
                         listModifier = Modifier.height(EntryFindingsListHeight).fillMaxWidth(),
-                        suggestedPrompt = inputs.presentationController.currentStep?.suggestedPrompt?.text,
+                        suggestedPrompt = carrySuggestedPrompt(carryObjects),
                     )
                 },
             )
@@ -1148,9 +1135,9 @@ private fun EntryResultsWindow(
     onSubmitFind: (String) -> Unit,
     onClearResults: () -> Unit,
     spaceToggle: SpaceToggle? = null,
-    presentationController: GuideController,
 ) {
     var query by remember { mutableStateOf("") }
+    val carryObjects = state.carry.objectIds.mapNotNull { state.objectsById[it] }
 
     FloatingWindow(
         panelId = "entry",
@@ -1169,15 +1156,9 @@ private fun EntryResultsWindow(
             EntryHeaderContent(state, findings, collapsed, toggleCollapsed, query, { query = it }, onClearResults, spaceToggle)
         },
         body = {
-            // Fallback only -- see SpatialCarryLayer's identical reasoning for its own Entry body.
-            PresentationNarrationBanner(
-                presentationController,
-                panelOpen = state.carry.objectIds.contains(presentationController.activeObjectId),
-                modifier = Modifier.fillMaxWidth(),
-            )
             EntryBodyContent(
                 state, findings, isBusy, query, { query = it }, onSelect, onSubmitFind,
-                suggestedPrompt = presentationController.currentStep?.suggestedPrompt?.text,
+                suggestedPrompt = carrySuggestedPrompt(carryObjects),
             )
         },
     )

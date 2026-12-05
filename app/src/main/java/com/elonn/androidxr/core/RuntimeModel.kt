@@ -45,9 +45,8 @@ data class WorldResource(
     /**
      * The Resource's own full content, same as WorldObject.content -- href/kind/label below are a
      * media-resource-only convenience projection, not the whole shape; any consumer whose Resource
-     * type carries its own structured content (e.g. demo.elonn.local's presentation.sequence,
-     * PresentationStep.kt's parsePresentationSequence()) reads it from here, never adds its own
-     * narrower field set to this class.
+     * type carries its own structured content reads it from here, never adds its own narrower
+     * field set to this class.
      */
     val content: JSONObject = JSONObject(),
 ) {
