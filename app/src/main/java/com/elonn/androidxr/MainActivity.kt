@@ -236,11 +236,10 @@ private fun ElonnApp() {
         performCall(currentToken, datasetId = null, threadId = null, WorldCallRequest(operation = "world.restore"))
     }
 
-    // A beat never dispatches an Action of its own (demo/GuideController.kt's own doc: beats
-    // only observe real interaction, never cause it) -- so unlike the superseded
-    // PresentationController, this controller takes no dispatch closure at all.
+    // A beat never dispatches an Action of its own (demo/GuideController.kt's own doc) -- this
+    // controller takes no dispatch closure at all.
     val presentationController = remember {
-        GuideController(scope = scope).also { it.attachNarrator(demoNarrator) }
+        GuideController().also { it.attachNarrator(demoNarrator) }
     }
 
     LaunchedEffect(Unit) {
@@ -366,8 +365,6 @@ private fun ElonnApp() {
                 }
             },
             onDispatch = { label, operationInvocation, originObjectId ->
-                operationInvocation.optString("operation").takeIf { it.isNotBlank() }
-                    ?.let { presentationController.onActionDispatched(it) }
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
                     performCall(
@@ -420,7 +417,6 @@ private fun ElonnApp() {
                 }
             },
             onSubmitFind = { query ->
-                presentationController.onSearchSubmitted()
                 val currentToken = token ?: return@SpaceView
                 scope.launch {
                     // No current.state.threadId here (real bug, root-caused and fixed the same
@@ -710,7 +706,6 @@ private fun HeadsetSpaceView(
         if (created != null) {
             created.scene.requestFullSpace()
             inFullSpace = true
-            carry.presentationController.onFullSpaceEntered()
         }
         requestingFullSpace = false
     }
@@ -730,7 +725,6 @@ private fun HeadsetSpaceView(
                         inFullSpace -> {
                             currentSession?.scene?.requestHomeSpace()
                             inFullSpace = false
-                            carry.presentationController.onFullSpaceExited()
                         }
                         !permissionGranted -> permissionLauncher.launch(requiredPermissions)
                         else -> requestingFullSpace = true
@@ -1089,9 +1083,8 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
 
     carryObjects.forEachIndexed { index, obj ->
         key(obj.id) {
-            // A beat never names a specific Object as its own interaction/position target
-            // (demo/GuideController.kt's own doc: a beat only reacts to the generic *kind* of
-            // thing the member did) -- layout always uses the plain index-based stagger.
+            // A beat never names a specific Object as its own interaction/position target --
+            // layout always uses the plain index-based stagger.
             val (offsetX, offsetZ) = (index * 40).dp to (index * 40).dp
             Subspace(
                 // +Z is toward the viewer (ArCorePassthrough.kt/ClassicArSpace.kt: -Z is forward/

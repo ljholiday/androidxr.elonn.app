@@ -6,16 +6,16 @@ import org.json.JSONObject
 
 /**
  * Mirrors demo.elonn.local's presentation.sequence Resource exactly (decision.
- * androidxr_guided_walkthrough_20261204, supersedes decision.
- * androidxr_presentation_sequence_architecture_20261203, agents.elonn.com #914;
- * demo.elonn.local's GuidedWalkthrough.php is the ground truth for this shape). Every beat is
- * an independent bag of optional presentation primitives, not a cue-type enum keyed to one script
- * -- GuideController reads each beat's own populated fields, never a hardcoded per-beat case.
+ * androidxr_guided_walkthrough_20261204; demo.elonn.local's GuidedWalkthrough.php is the ground
+ * truth for this shape). Every beat is an independent bag of optional presentation primitives,
+ * not a cue-type enum keyed to one script -- GuideController reads each beat's own populated
+ * fields, never a hardcoded per-beat case.
  *
- * A beat never names a pre-known Object id and never carries an operation_invocation: it only
- * reacts, via `trigger.action`, to the generic *kind* of thing the member just did -- the real
- * Finding/panel/conversation/event a beat reacts to always comes from the member's own ordinary
- * request, resolved by Conductor like any other Call.
+ * A beat never names a pre-known Object id and never carries an operation_invocation, and never
+ * advances itself: the member performs each beat's real platform action themselves (the real
+ * Finding/panel/conversation/event a beat's narration points at always comes from the member's
+ * own ordinary request, resolved by Conductor like any other Call) and moves to the next beat
+ * themselves via GuideController.onForwardPressed()/onBackPressed() -- see its own class doc.
  */
 data class StepTarget(val kind: String, val ref: String)
 
@@ -25,17 +25,6 @@ data class ReferenceFrame(val type: String, val relativeTo: String?)
 data class StepPosition(val unit: String, val x: Double, val y: Double, val z: Double)
 
 data class StepAnimation(val effect: String, val durationMs: Int, val easing: String)
-
-/**
- * type is one of elapsed_time | narration_done | member_action (demo.elonn.local's
- * presentation.sequence Resource doc). `action` is populated only for member_action, and is a
- * generic action name (search_submitted, finding_opened, full_space_entered, full_space_exited,
- * space_marker_selected, conversation_opened, event_rsvped) -- never an Object id or ref.
- * panel_rearranged was tried and removed (GuideController's own class doc). Independent of this,
- * every beat can also be advanced/returned to manually via GuideController.onForwardPressed()/
- * onBackPressed() -- see its own class doc.
- */
-data class StepTrigger(val type: String, val durationMs: Int?, val action: String?)
 
 data class StepNarration(val text: String, val language: String)
 
@@ -47,7 +36,6 @@ data class PresentationStep(
     val frame: ReferenceFrame?,
     val position: StepPosition?,
     val animation: StepAnimation?,
-    val trigger: StepTrigger?,
     val narration: StepNarration?,
     val suggestedPrompt: StepSuggestedPrompt?,
 )
@@ -99,7 +87,6 @@ private fun parseStep(payload: JSONObject): PresentationStep? {
         frame = parseFrame(payload.optJSONObject("frame")),
         position = parsePosition(payload.optJSONObject("position")),
         animation = parseAnimation(payload.optJSONObject("animation")),
-        trigger = parseTrigger(payload.optJSONObject("trigger")),
         narration = parseNarration(payload.optJSONObject("narration")),
         suggestedPrompt = parseSuggestedPrompt(payload.optJSONObject("suggested_prompt")),
     )
@@ -133,16 +120,6 @@ private fun parseAnimation(animation: JSONObject?): StepAnimation? {
     if (animation == null) return null
     val effect = animation.optString("effect").takeIf { it.isNotBlank() } ?: return null
     return StepAnimation(effect, animation.optInt("duration_ms", 0), animation.optString("easing").ifBlank { "linear" })
-}
-
-private fun parseTrigger(trigger: JSONObject?): StepTrigger? {
-    if (trigger == null) return null
-    val type = trigger.optString("type").takeIf { it.isNotBlank() } ?: return null
-    return StepTrigger(
-        type = type,
-        durationMs = trigger.optInt("duration_ms", -1).takeIf { it >= 0 },
-        action = trigger.optString("action").takeIf { it.isNotBlank() },
-    )
 }
 
 private fun parseNarration(narration: JSONObject?): StepNarration? {
