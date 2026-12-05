@@ -116,6 +116,18 @@ class GuideController {
         enterStep(currentStepIndex + 1)
     }
 
+    /**
+     * Explicit member-requested end (the nav header's own "End Demo" control) -- stops any
+     * playing narration immediately and clears [consumedObjectId] too, not just what [finish]
+     * resets, so reopening the Guided Walkthrough Finding afterward restarts the whole sequence
+     * from its first beat instead of staying permanently consumed.
+     */
+    fun endDemo() {
+        narrator?.stop()
+        consumedObjectId = null
+        finish()
+    }
+
     private fun finish() {
         sequence = null
         currentStepIndex = -1

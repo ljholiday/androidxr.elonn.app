@@ -41,12 +41,18 @@ import androidx.compose.ui.unit.dp
  * advances (GuideController's own class doc); no beat auto-advances on its own. Back is
  * disabled on the very first beat; Forward has no such guard -- GuideController.onForwardPressed()
  * calling advance() past the last beat is exactly how the sequence already ends on its own.
+ * End Demo, centered between them, calls GuideController.endDemo(): it stops the sequence
+ * immediately and clears its own consumed-object tracking, so reopening the Guided Walkthrough
+ * Finding afterward starts a fresh run from its first beat instead of doing nothing.
  */
 @Composable
 private fun DemoNavHeader(controller: GuideController) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         TextButton(onClick = { controller.onBackPressed() }, enabled = controller.currentStepIndex > 0) {
             Text("‹ Back")
+        }
+        TextButton(onClick = { controller.endDemo() }) {
+            Text("End Demo")
         }
         TextButton(onClick = { controller.onForwardPressed() }) {
             Text("Next ›")
@@ -55,40 +61,42 @@ private fun DemoNavHeader(controller: GuideController) {
 }
 
 /**
- * The welcome/intro beats' own content (demo.elonn.local's welcome_narrate/welcome_reveal_entry),
- * rendered as the demo.presentation Object's own Carry body while
- * [GuideController.activeAssetStep] is non-null -- plain inline content, not a separate panel.
- * There is no bundled Elonn wordmark image in this app yet (confirmed: app/src/main/res has no
- * drawable/mipmap resources at all) -- this is an honest placeholder, not a fabricated graphic,
- * until a real asset is supplied and wired in by ref. The current beat's own narration, if any,
- * renders directly below it -- PresentationNarrationBanner stays silent for the same beats, so
- * this is the only place narration shows during the welcome phase.
+ * Every beat of the active sequence, rendered as the demo.presentation Object's own Carry body
+ * while the sequence is active and this is the Object driving it -- plain inline content, not a
+ * separate panel. The two beats carrying an asset target (demo.elonn.local's
+ * welcome_narrate/welcome_reveal_entry) additionally show the "Elonn" headline fading/moving in;
+ * there is no bundled Elonn wordmark image in this app yet (confirmed: app/src/main/res has no
+ * drawable/mipmap resources at all) -- the headline is an honest placeholder, not a fabricated
+ * graphic, until a real asset is supplied and wired in by ref. The current beat's own narration,
+ * if any, renders directly below it -- PresentationNarrationBanner stays silent whenever this
+ * Object's own panel is open, so narration never shows twice.
  */
 @Composable
 fun DemoPresentationIntro(controller: GuideController) {
-    val activeAssetStep = controller.activeAssetStep ?: return
-    val step = controller.currentStep
-
-    val alpha = remember { Animatable(0f) }
-    LaunchedEffect(activeAssetStep.id) {
-        val animation = activeAssetStep.animation
-        val durationMs = animation?.durationMs ?: 0
-        when (animation?.effect) {
-            "fade_in" -> alpha.animateTo(1f, tween(durationMs))
-            "fade_out" -> alpha.animateTo(0f, tween(durationMs))
-            "move" -> if (alpha.value < 1f) alpha.animateTo(1f, tween(durationMs))
-            else -> alpha.snapTo(1f)
-        }
-    }
+    val step = controller.currentStep ?: return
+    val activeAssetStep = controller.activeAssetStep
 
     Column(modifier = Modifier.padding(com.elonn.androidxr.ElonnSpacing.sm)) {
         DemoNavHeader(controller)
-        Text(
-            "Elonn",
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(top = com.elonn.androidxr.ElonnSpacing.sm).alpha(alpha.value),
-        )
-        step?.narration?.let { narration ->
+        if (activeAssetStep != null) {
+            val alpha = remember { Animatable(0f) }
+            LaunchedEffect(activeAssetStep.id) {
+                val animation = activeAssetStep.animation
+                val durationMs = animation?.durationMs ?: 0
+                when (animation?.effect) {
+                    "fade_in" -> alpha.animateTo(1f, tween(durationMs))
+                    "fade_out" -> alpha.animateTo(0f, tween(durationMs))
+                    "move" -> if (alpha.value < 1f) alpha.animateTo(1f, tween(durationMs))
+                    else -> alpha.snapTo(1f)
+                }
+            }
+            Text(
+                "Elonn",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.padding(top = com.elonn.androidxr.ElonnSpacing.sm).alpha(alpha.value),
+            )
+        }
+        step.narration?.let { narration ->
             Text(
                 narration.text,
                 style = MaterialTheme.typography.bodyMedium,
@@ -99,17 +107,19 @@ fun DemoPresentationIntro(controller: GuideController) {
 }
 
 /**
- * The current beat's own narration text, if it has one -- shown in Entry's body, the one place
- * guaranteed visible in both Home and Full Space once the welcome phase is over. Silent while
- * [GuideController.activeAssetStep] is
- * non-null: that narration already shows once, inside [DemoPresentationIntro], never here too.
- * [DemoNavHeader] renders above the narration text itself -- the sequence starts the moment the
- * member opens the demo.presentation Finding, with no separate "Begin" control, but once running
- * the member steps forward or back explicitly; no beat ever advances on its own.
+ * The current beat's own narration text, if it has one -- shown in Entry's body as a fallback
+ * only, for whenever the demo.presentation Object's own panel (where [DemoPresentationIntro]
+ * renders the same content, every beat) is not currently open -- the member closed it, or hasn't
+ * opened the Guided Walkthrough Finding yet. [panelOpen] (the caller's own
+ * `state.carry.objectIds.contains(controller.activeObjectId)`) is what this checks; never shown
+ * alongside the panel itself, so narration never shows twice. [DemoNavHeader] renders above the
+ * narration text itself -- the sequence starts the moment the member opens the demo.presentation
+ * Finding, with no separate "Begin" control, but once running the member steps forward or back
+ * explicitly; no beat ever advances on its own.
  */
 @Composable
-fun PresentationNarrationBanner(controller: GuideController, modifier: Modifier = Modifier) {
-    if (controller.activeAssetStep != null) return
+fun PresentationNarrationBanner(controller: GuideController, panelOpen: Boolean, modifier: Modifier = Modifier) {
+    if (!controller.isActive || panelOpen) return
     val step = controller.currentStep ?: return
     val text = step.narration?.text ?: return
     Surface(

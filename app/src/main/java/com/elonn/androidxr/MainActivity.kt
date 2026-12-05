@@ -879,11 +879,12 @@ private fun CarryObjectBodyContent(
     // show that member's own content in place of the member list, exactly as a focused document
     // region replaces the region list, with the SAME Back control (hasHistory) returning to it.
     // The demo.presentation Object currently driving the guided walkthrough: its own Carry body
-    // IS the welcome content (GuideController's class doc) -- no separate floating element, no
-    // generic title/summary first. Once the welcome/asset phase ends (activeAssetStep null), this
-    // falls through to the ordinary rendering below, same as any other Object.
+    // IS the current beat's own content (GuideController's class doc) -- no separate floating
+    // element, no generic title/summary first. Once the sequence finishes
+    // (presentationController.isActive false), this falls through to the ordinary rendering
+    // below, same as any other Object.
     if (obj.type == "demo.presentation" && obj.id == inputs.presentationController.activeObjectId &&
-        inputs.presentationController.activeAssetStep != null
+        inputs.presentationController.isActive
     ) {
         DemoPresentationIntro(inputs.presentationController)
         return
@@ -1061,13 +1062,16 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                     EntryHeaderContent(state, state.findings, collapsed, toggleCollapsed, query, { query = it }, inputs.onClearResults, spaceToggle)
                 },
                 body = {
-                    // Rendered as part of Entry's own body, not a separate floating panel: a
-                    // second independent Subspace/SpatialPanel has no fixed depth relationship
-                    // to Entry's (confirmed live -- Entry's own pose can be member-repositioned
-                    // and persists, so a hardcoded z offset on a freshly spawned panel has no
-                    // reliable way to out-guess it and land in front). Living inside Entry's own
-                    // panel means it is always at Entry's own depth, never behind it.
-                    PresentationNarrationBanner(inputs.presentationController, modifier = Modifier.fillMaxWidth())
+                    // Fallback only: the demo.presentation Object's own panel (the generic
+                    // carryObjects loop below) shows this same content for every beat while it's
+                    // open. This renders only once that panel is absent -- the member closed it,
+                    // or hasn't opened the Guided Walkthrough Finding yet -- so narration and
+                    // Back/Next/End Demo are never lost, and never shown twice.
+                    PresentationNarrationBanner(
+                        inputs.presentationController,
+                        panelOpen = state.carry.objectIds.contains(inputs.presentationController.activeObjectId),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     EntryBodyContent(
                         state, state.findings, inputs.isBusy, query, { query = it },
                         // A Results-pane Finding is never inside an already-open Carry Object.
@@ -1165,10 +1169,12 @@ private fun EntryResultsWindow(
             EntryHeaderContent(state, findings, collapsed, toggleCollapsed, query, { query = it }, onClearResults, spaceToggle)
         },
         body = {
-            // Same reasoning as SpatialCarryLayer's Entry body: living inside Entry's own panel
-            // means this is never a second floating element with its own, separately-contested
-            // position -- there is only ever the one panel.
-            PresentationNarrationBanner(presentationController, modifier = Modifier.fillMaxWidth())
+            // Fallback only -- see SpatialCarryLayer's identical reasoning for its own Entry body.
+            PresentationNarrationBanner(
+                presentationController,
+                panelOpen = state.carry.objectIds.contains(presentationController.activeObjectId),
+                modifier = Modifier.fillMaxWidth(),
+            )
             EntryBodyContent(
                 state, findings, isBusy, query, { query = it }, onSelect, onSubmitFind,
                 suggestedPrompt = presentationController.currentStep?.suggestedPrompt?.text,
