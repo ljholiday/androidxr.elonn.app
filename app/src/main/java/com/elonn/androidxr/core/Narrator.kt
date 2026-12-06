@@ -10,26 +10,15 @@ import java.util.UUID
 private const val TAG = "ElonnNarrator"
 
 /**
- * The on-device TTS engine is free to guess pronunciation on an invented word, and the English
- * voice reads "Elonn" as "Ellen". Respelling only the text sent to the engine -- never any
- * narration's own displayed/written text, which stays "Elonn" everywhere it's read on screen --
- * fixes the sound without changing what anyone reads. Locale-specific: "EE-lohn" by default,
- * "EH-lohn" for Latin American Spanish (no es-* narration exists yet, but the mapping is ready
- * for one).
- */
-private val ELONN_WORD_REGEX = Regex("(?i)\\belonn\\b")
-
-private fun respellForSpeech(text: String, language: String): String {
-    val respelling = if (language.startsWith("es", ignoreCase = true)) "Eh-lohn" else "Ee-lohn"
-    return ELONN_WORD_REGEX.replace(text, respelling)
-}
-
-/**
  * Wraps on-device android.speech.tts.TextToSpeech: narration is spoken on-device, not
  * pre-recorded audio; no media3/ExoPlayer anywhere in this app. A general Runtime primitive --
  * any Object's own content.narration gets spoken when it appears (ElonnApp's own narration
- * effect), not something keyed to any one Service.
+ * effect), not something keyed to any one Service. speak() does no text manipulation of its
+ * own -- any pronunciation fix (e.g. "Elonn" read as "Ellen" by the common English voice) is
+ * World's job (world.elonn's Composer::withSpokenNarration()), already applied to whatever text
+ * the narration effect passes in; a Runtime only ever hands this class exactly what it was given.
  *
+
  * Whether the real XREAL Aura ships a working TTS engine at all is unverified. The Android TTS
  * API guarantees nothing about engine availability -- TextToSpeech.onInit reporting ERROR
  * (isReady staying false) is a real, expected possible outcome on this hardware, not a bug in
@@ -67,7 +56,7 @@ class Narrator(context: Context) {
         if (!isReady) return
         val locale = runCatching { Locale.forLanguageTag(language) }.getOrDefault(Locale.US)
         tts.setLanguage(locale)
-        tts.speak(respellForSpeech(text, language), TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
     }
 
     fun stop() {

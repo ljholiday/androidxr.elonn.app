@@ -314,7 +314,12 @@ private fun ElonnApp() {
                 }
                 if (narratedId != null) {
                     val narration = current.state.objectsById[narratedId]!!.content.getJSONObject("narration")
-                    narrator.speak(narration.optString("text"), narration.optString("language").ifBlank { "en-US" })
+                    // World (Composer::withSpokenNarration()) already finishes this text for
+                    // speech -- speech_text is the same text with its one known TTS-pronunciation
+                    // fix already applied; text itself (also what's shown on screen) is used only
+                    // when a Service's narration predates that field.
+                    val spokenText = narration.optString("speech_text").ifBlank { narration.optString("text") }
+                    narrator.speak(spokenText, narration.optString("language").ifBlank { "en-US" })
                     lastNarratedObjectId = narratedId
                 }
             }
