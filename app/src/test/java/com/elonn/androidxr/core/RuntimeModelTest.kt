@@ -16,13 +16,41 @@ import org.junit.Test
 class RuntimeModelTest {
 
     @Test
-    fun blankCarryTitleNeverDisplaysAnInternalObjectId() {
-        val obj = objectWithBody("[]").copy(id = "time.calendar_object:104")
-        assertEquals("", RuntimeState.Empty.carryTitle(obj))
-        val navigation = NavigationEntry("World heading", 0, false, "", "")
-        val state = RuntimeState.Empty.copy(navigationById = mapOf(obj.id to navigation))
-        assertEquals("World heading", state.carryTitle(obj))
-        assertEquals("Canonical heading", RuntimeState.Empty.carryTitle(obj.copy(title = "Canonical heading")))
+    fun objectStateIsParsedFromTheObjectsOwnRecord() {
+        val obj = JSONObject()
+            .put("id", "object:nav")
+            .put("type", "test.object")
+            .put("title", "")
+            .put("name", "")
+            .put("summary", "")
+            .put("description", "")
+            .put("content", JSONObject())
+            .put("state", JSONObject().put("depth", 2).put("history", org.json.JSONArray().put(JSONObject())).put("subject", "object:subject").put("region", "footer").put("members", org.json.JSONArray().put("object:m1")))
+        val dataset = JSONObject().put("id", "dataset:world:nav")
+            .put("objects", org.json.JSONArray().put(obj))
+        val state = RuntimeInterpreter.apply(dataset)
+        val navState = state.objectsById["object:nav"]?.state
+        assertEquals(2, navState?.depth)
+        assertEquals(true, navState?.hasHistory)
+        assertEquals("object:subject", navState?.subject)
+        assertEquals("footer", navState?.region)
+        assertEquals(listOf("object:m1"), navState?.members)
+    }
+
+    @Test
+    fun objectWithNoStateParsesAsNull() {
+        val obj = JSONObject()
+            .put("id", "object:no-nav")
+            .put("type", "test.object")
+            .put("title", "")
+            .put("name", "")
+            .put("summary", "")
+            .put("description", "")
+            .put("content", JSONObject())
+        val dataset = JSONObject().put("id", "dataset:world:no-nav")
+            .put("objects", org.json.JSONArray().put(obj))
+        val state = RuntimeInterpreter.apply(dataset)
+        assertNull(state.objectsById["object:no-nav"]?.state)
     }
 
     @Test

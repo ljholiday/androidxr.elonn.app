@@ -27,6 +27,12 @@ data class WorldObject(
      * with no `space` Placement, or one with no position.
      */
     val location: Pair<Double, Double>? = null,
+    /**
+     * This Object's own navigation position on Carry (object.md, Structure) -- depth/history/
+     * subject/region/members. Lives directly on the Object record now, not in a separate
+     * Object-id-keyed structure elsewhere in the Dataset; null until the Object is first opened.
+     */
+    val state: NavigationEntry? = null,
 )
 
 /**
@@ -174,11 +180,9 @@ data class ZoneState(
 data class FindingEntry(val kind: String, val id: String)
 
 /**
- * context.objects[id] (dataset.md, context.md): per-Object navigation state
- * World owns for an Object opened on Carry. `title` takes precedence over
- * the Object's own canonical title (web.elonn.local's openedObjects()).
- * `history` isn't carried across in full here (only its presence matters,
- * for the back control); depth/subject/region are read but not yet acted on.
+ * An Object's own `state` (object.md, Structure): per-Object navigation state World owns for
+ * an Object opened on Carry. `history` isn't carried across in full here (only its presence
+ * matters, for the back control); depth/subject/region are read but not yet acted on.
  * `members` lists the ids of the content World currently shows inside this
  * container (web.elonn.local's state-indexer.js openedObjects()/unity.elonn.app's
  * RuntimeInterpreter.ReadNavigation()) -- a mix of Object and Collection ids, split
@@ -189,7 +193,6 @@ data class FindingEntry(val kind: String, val id: String)
  * design and its real content lives entirely in these members.
  */
 data class NavigationEntry(
-    val title: String,
     val depth: Int,
     val hasHistory: Boolean,
     val subject: String,
@@ -207,7 +210,6 @@ data class RuntimeState(
     val collectionsById: Map<String, WorldCollection>,
     val actionsById: Map<String, RuntimeAction>,
     val resourcesById: Map<String, WorldResource>,
-    val navigationById: Map<String, NavigationEntry>,
     val space: ZoneState,
     val carry: ZoneState,
     val findings: List<FindingEntry>,
@@ -218,10 +220,6 @@ data class RuntimeState(
     val objectContent: ObjectContent,
     val formContent: FormContent,
 ) {
-    /** context.objects[id].title, falling back to the Object's own title (web.elonn parity). */
-    fun carryTitle(obj: WorldObject): String =
-        navigationById[obj.id]?.title?.takeIf { it.isNotBlank() } ?: obj.title
-
     companion object {
         val Empty = RuntimeState(
             datasetId = "",
@@ -230,7 +228,6 @@ data class RuntimeState(
             collectionsById = emptyMap(),
             actionsById = emptyMap(),
             resourcesById = emptyMap(),
-            navigationById = emptyMap(),
             space = ZoneState(),
             carry = ZoneState(),
             findings = emptyList(),
@@ -275,7 +272,6 @@ object RuntimeInterpreter {
         val context = dataset.optJSONObject("context")
         val selectedObjectId = context?.optJSONObject("focus")?.optString("object_id").orEmpty()
             .takeIf { positionedObjectsById.containsKey(it) } ?: ""
-        val navigationById = readNavigation(context?.optJSONObject("objects"))
         val status = readStatus(context?.optJSONObject("status"))
         val theme = readTheme(context?.optJSONObject("theme"))
         val content = context?.optJSONObject("content")
@@ -294,7 +290,6 @@ object RuntimeInterpreter {
             collectionsById = collectionsById,
             actionsById = actionsById,
             resourcesById = resourcesById,
-            navigationById = navigationById,
             space = space,
             carry = carry,
             findings = findings,
@@ -324,6 +319,7 @@ object RuntimeInterpreter {
                 summary = payload.optString("summary"),
                 content = content,
                 resourceIds = resourceIds,
+                state = readState(payload.optJSONObject("state")),
             )
         }
         return result
@@ -435,26 +431,18 @@ object RuntimeInterpreter {
         return position.optDouble("latitude") to position.optDouble("longitude")
     }
 
-    // context.objects (dataset.md, context.md): title/depth/history/subject/region/members
-    // World owns per Object opened on Carry.
-    private fun readNavigation(contextObjects: JSONObject?): Map<String, NavigationEntry> {
-        val result = LinkedHashMap<String, NavigationEntry>()
-        if (contextObjects == null) return result
-        val ids = contextObjects.keys()
-        while (ids.hasNext()) {
-            val objectId = ids.next()
-            val entry = contextObjects.optJSONObject(objectId) ?: continue
-            val history = entry.optJSONArray("history")
-            result[objectId] = NavigationEntry(
-                title = entry.optString("title"),
-                depth = entry.optInt("depth", 0).coerceAtLeast(0),
-                hasHistory = history != null && history.length() > 0,
-                subject = entry.optString("subject"),
-                region = entry.optString("region"),
-                members = strings(entry.optJSONArray("members")),
-            )
-        }
-        return result
+    // An Object's own `state` (object.md, Structure): depth/history/subject/region/members,
+    // present once World has opened this Object on Carry.
+    private fun readState(state: JSONObject?): NavigationEntry? {
+        if (state == null) return null
+        val history = state.optJSONArray("history")
+        return NavigationEntry(
+            depth = state.optInt("depth", 0).coerceAtLeast(0),
+            hasHistory = history != null && history.length() > 0,
+            subject = state.optString("subject"),
+            region = state.optString("region"),
+            members = strings(state.optJSONArray("members")),
+        )
     }
 
     private fun readStatus(status: JSONObject?): DatasetStatus {

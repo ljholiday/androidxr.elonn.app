@@ -307,7 +307,7 @@ private fun ElonnApp() {
             // resolves it, not the container's own unchanging content.
             LaunchedEffect(current.state.datasetId) {
                 val effectiveIds = current.state.carry.objectIds.map { id ->
-                    current.state.navigationById[id]?.subject.orEmpty().ifBlank { id }
+                    current.state.objectsById[id]?.state?.subject.orEmpty().ifBlank { id }
                 }
                 val narratedId = effectiveIds.firstOrNull { id ->
                     id != lastNarratedObjectId && current.state.objectsById[id]?.content?.optJSONObject("narration") != null
@@ -863,9 +863,9 @@ internal fun CarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = null) {
  * [SpatialCarryLayer] both show exactly this.
  */
 @Composable
-private fun RowScope.CarryObjectHeaderTitle(obj: WorldObject, state: RuntimeState) {
+private fun RowScope.CarryObjectHeaderTitle(obj: WorldObject) {
     Text(
-        state.carryTitle(obj),
+        obj.title,
         style = MaterialTheme.typography.titleMedium,
         maxLines = 1,
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -894,7 +894,7 @@ private fun CarryObjectBodyContent(
     // entry.subject is set is currently navigated into that one member (world.focus_member) --
     // show that member's own content in place of the member list, exactly as a focused document
     // region replaces the region list, with the SAME Back control (hasHistory) returning to it.
-    val subjectId = state.navigationById[obj.id]?.subject.orEmpty()
+    val subjectId = obj.state?.subject.orEmpty()
     val subjectObj = subjectId.takeIf { it.isNotBlank() }?.let { state.objectsById[it] }
 
     // This window's own scrolling (FloatingWindow's body
@@ -952,7 +952,7 @@ private fun SingleObjectBody(displayObj: WorldObject, containerObj: WorldObject,
         // it).
         DocumentBody(
             obj = displayObj,
-            focusedRegion = state.navigationById[containerObj.id]?.region.orEmpty(),
+            focusedRegion = containerObj.state?.region.orEmpty(),
             // Region focus always scopes to the CONTAINER's own navigation entry, not
             // whichever object's regions happen to be on screen (DocumentBody's own id
             // argument matches containerObj.id when displayObj === containerObj, but
@@ -1010,10 +1010,10 @@ private fun CarryObjectWindow(
         defaultHeight = 220.dp,
         closable = true,
         onClosed = { inputs.onClose(obj.id) },
-        canGoBack = state.navigationById[obj.id]?.hasHistory == true,
+        canGoBack = obj.state?.hasHistory == true,
         onBack = { inputs.onBack(obj.id) },
         objectContent = state.objectContent,
-        header = { _, _ -> CarryObjectHeaderTitle(obj, state) },
+        header = { _, _ -> CarryObjectHeaderTitle(obj) },
         body = { CarryObjectBodyContent(obj, state, inputs) },
     )
 }
@@ -1111,10 +1111,10 @@ internal fun SpatialCarryLayer(inputs: CarryInputs, spaceToggle: SpaceToggle? = 
                         store = panelStore,
                         closable = true,
                         onClosed = { inputs.onClose(obj.id) },
-                        canGoBack = state.navigationById[obj.id]?.hasHistory == true,
+                        canGoBack = obj.state?.hasHistory == true,
                         onBack = { inputs.onBack(obj.id) },
                         objectContent = state.objectContent,
-                        header = { _, _ -> CarryObjectHeaderTitle(obj, state) },
+                        header = { _, _ -> CarryObjectHeaderTitle(obj) },
                         body = { CarryObjectBodyContent(obj, state, inputs, modifier = Modifier.height(ObjectBodyContentHeight)) },
                     )
                 }
@@ -1477,7 +1477,7 @@ private fun ResourceLines(obj: WorldObject, state: RuntimeState) {
 /**
  * An interpreted web document (Find's find.open result, dev.elonn canonical/html.md,
  * "Semantic regions") is partitioned into regions, not one flat content tree. `focusedRegion` is
- * World's own state for this container (context.objects[id].region, canonical/context.md,
+ * World's own state for this container (the container's own state.region, canonical/context.md,
  * "Recognized detail: region focus") -- this composable reads it, it does not track or decide
  * which region is shown. Mirrors web.elonn.local's documentNode()/unity.elonn.app's
  * RenderDocument() exactly: a document with more than one region always shows the region list
@@ -1622,8 +1622,8 @@ private fun openActionForObject(objectId: String, state: RuntimeState): RuntimeA
         ?.firstOrNull { (it.type == "open" || it.type == "open_object") && it.operationInvocation != null }
 
 /**
- * context.objects[id].members (dataset.md, context.md): the ids of the content World currently
- * shows inside an opened container, a mix of Collection and Object ids -- the mechanism behind
+ * An opened container's own state.members (object.md, context.md): the ids of the content
+ * World currently shows inside it, a mix of Collection and Object ids -- the mechanism behind
  * e.g. a Service dashboard's direct operation result (world.elonn's Composer.
  * withSynthesizedContainer()), which has no content/body of its own and renders purely through
  * members. Mirrors web.elonn.local's state-indexer.js openedObjects()/unity.elonn.app's
@@ -1634,7 +1634,7 @@ private fun openActionForObject(objectId: String, state: RuntimeState): RuntimeA
  */
 @Composable
 private fun MemberContent(obj: WorldObject, state: RuntimeState, onSelect: (String) -> Unit) {
-    val members = state.navigationById[obj.id]?.members ?: return
+    val members = obj.state?.members ?: return
     if (members.isEmpty()) return
     val shown = HashSet<String>()
     val memberCollections = members.mapNotNull { state.collectionsById[it] }
