@@ -383,7 +383,13 @@ object RuntimeInterpreter {
                 // another ("Save") -- Messages' own dashboard entrypoints don't declare one, so
                 // this is blank for them and formSubmitLabel falls back to label ("Inbox").
                 submitLabel = content.optString("submit_label").ifBlank { payload.optString("submit_label") },
-                operationInvocation = content.optJSONObject("operation_invocation"),
+                // action.json: operation_invocation is a flat, top-level field on the Action --
+                // there is no content wrapper in the canonical shape. content.operation_invocation
+                // only ever existed for a Service still folding onto content; reading the
+                // canonical field first (falling back to content's) means a correctly-shaped
+                // canonical Action is never silently treated as non-dispatchable.
+                operationInvocation = payload.optJSONObject("operation_invocation")
+                    ?: content.optJSONObject("operation_invocation"),
                 enabled = availability == null || availability.optString("state") == "enabled",
                 reason = availability?.optString("reason").orEmpty(),
             )
