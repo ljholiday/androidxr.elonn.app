@@ -74,6 +74,9 @@ import com.elonn.androidxr.core.FindingEntry
 import com.elonn.androidxr.core.FormContent
 import com.elonn.androidxr.core.compactBodyText
 import com.elonn.androidxr.core.firstImageMediaResource
+import com.elonn.androidxr.core.parseCanonicalHexColor
+import com.elonn.androidxr.core.presentationLayout
+import com.elonn.androidxr.core.speechRequestedNodes
 import com.elonn.androidxr.core.HostnameStore
 import com.elonn.androidxr.core.PanelStore
 import com.elonn.androidxr.core.RuntimeAction
@@ -172,6 +175,12 @@ private fun ElonnApp() {
     // Runtime primitive (Narrator.kt's own class doc), not something keyed to any one Service.
     // Deduped by object id so a re-render of the same carried Object never re-triggers it.
     var lastNarratedObjectId by remember { mutableStateOf<String?>(null) }
+    // A content.body node's own behavior.speech (dev.elonn canonical/object.md, Behavior) --
+    // distinct from content.narration above: a node-level request any Service may make on
+    // any text-bearing node. Fires on transition, never on presence (Trigger semantics, same
+    // section): keyed by the containing Object's id together with the node's own text, so a
+    // redelivered, unchanged request never speaks twice.
+    val spokenBehaviorKeys = remember { mutableSetOf<String>() }
     val auth = remember { AuthClient() }
     val world = remember {
         WorldClient(
@@ -325,6 +334,24 @@ private fun ElonnApp() {
                     val spokenText = narration.optString("speech_text").ifBlank { narration.optString("text") }
                     narrator.speak(spokenText, narration.optString("language").ifBlank { "en-US" })
                     lastNarratedObjectId = narratedId
+                }
+            }
+            // A content.body node's own behavior.speech, same effectiveIds resolution as the
+            // narration effect above -- separate pass since more than one node across more
+            // than one object may request speech at once, unlike narration's single slot.
+            LaunchedEffect(current.state.datasetId) {
+                val effectiveIds = current.state.carry.objectIds.map { id ->
+                    current.state.objectsById[id]?.state?.subject.orEmpty().ifBlank { id }
+                }
+                effectiveIds.forEach { id ->
+                    val obj = current.state.objectsById[id] ?: return@forEach
+                    speechRequestedNodes(obj).forEach { node ->
+                        val text = node.optString("text")
+                        val key = "$id#speech#$text"
+                        if (spokenBehaviorKeys.add(key)) {
+                            narrator.speak(text, "en-US")
+                        }
+                    }
                 }
             }
             SpaceView(
@@ -1554,15 +1581,49 @@ private fun BodyContentNodes(nodes: JSONArray, state: RuntimeState, dispatch: (S
     }
 }
 
+/**
+ * A `group`/`section` node's own `presentation.layout` (dev.elonn canonical/object.md,
+ * Content presentation; RuntimeModel.kt's own presentationLayout()) -- `row` maps to this
+ * Runtime's own Row arrangement; `column`, absence, or any other value keeps the existing
+ * Column default, the same way an unrecognized `role` value already degrades.
+ */
+@Composable
+private fun BodyContentGroup(nodes: JSONArray, layout: String, state: RuntimeState, dispatch: (String, JSONObject) -> Unit) {
+    if (layout == "row") {
+        Row(horizontalArrangement = Arrangement.spacedBy(ElonnSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            for (i in 0 until nodes.length()) {
+                val node = nodes.optJSONObject(i) ?: continue
+                BodyContentNode(node, state, dispatch)
+            }
+        }
+    } else {
+        BodyContentNodes(nodes, state, dispatch)
+    }
+}
+
+/**
+ * A content node's own `presentation.color` (dev.elonn canonical/object.md, Content
+ * presentation; RuntimeModel.kt's own parseCanonicalHexColor()) -- applied as this element's
+ * own text color, nothing more. Null (absent or not well-formed) means no opinion; the
+ * caller's own default Text color (Color.Unspecified) applies.
+ */
+private fun presentationTextColor(node: JSONObject): Color {
+    val hex = node.optJSONObject("presentation")?.optString("color").orEmpty()
+    if (hex.isBlank()) return Color.Unspecified
+    val argb = parseCanonicalHexColor(hex) ?: return Color.Unspecified
+    return Color(argb)
+}
+
 @Composable
 private fun BodyContentNode(node: JSONObject, state: RuntimeState, dispatch: (String, JSONObject) -> Unit) {
     when (node.optString("node")) {
-        "heading" -> Text(node.optString("text"), style = MaterialTheme.typography.titleSmall)
-        "paragraph" -> Text(node.optString("text"), style = MaterialTheme.typography.bodyMedium)
+        "heading" -> Text(node.optString("text"), style = MaterialTheme.typography.titleSmall, color = presentationTextColor(node))
+        "paragraph" -> Text(node.optString("text"), style = MaterialTheme.typography.bodyMedium, color = presentationTextColor(node))
         // group has no semantic label of its own; section's `kind` is content-level
         // semantics, not presentation (object.md, Content body) -- neither is rendered
-        // differently here yet, both just recurse their own content in order.
-        "group", "section" -> BodyContentNodes(node.optJSONArray("content") ?: JSONArray(), state, dispatch)
+        // differently here yet, both just recurse their own content in order, except for
+        // their own optional presentation.layout (BodyContentGroup, above).
+        "group", "section" -> BodyContentGroup(node.optJSONArray("content") ?: JSONArray(), presentationLayout(node), state, dispatch)
         "list" -> BodyList(node, state, dispatch)
         "media" -> BodyMedia(node, state)
         // action.md, Containment; object.md, Actions not placed in body: references one entry

@@ -128,6 +128,81 @@ private fun firstMatchingBodyNode(nodes: org.json.JSONArray?, predicate: (JSONOb
     return null
 }
 
+/**
+ * The same depth-first, document-order traversal firstMatchingBodyNode() uses, collecting
+ * every match instead of stopping at the first -- used where more than one content.body node
+ * can carry the same request at once (speechRequestedNodes(), below).
+ */
+private fun allMatchingBodyNodes(nodes: org.json.JSONArray?, predicate: (JSONObject) -> Boolean): List<JSONObject> {
+    val found = mutableListOf<JSONObject>()
+    if (nodes == null) return found
+    for (index in 0 until nodes.length()) {
+        val node = nodes.optJSONObject(index) ?: continue
+        if (predicate(node)) found.add(node)
+        val kind = node.optString("node")
+        if (kind == "section" || kind == "group") {
+            found.addAll(allMatchingBodyNodes(node.optJSONArray("content"), predicate))
+        }
+        if (kind == "list") {
+            val items = node.optJSONArray("items") ?: continue
+            for (itemIndex in 0 until items.length()) {
+                val item = items.optJSONObject(itemIndex) ?: continue
+                found.addAll(allMatchingBodyNodes(item.optJSONArray("content"), predicate))
+            }
+        }
+    }
+    return found
+}
+
+/**
+ * Every content.body node requesting `behavior.speech` (dev.elonn canonical/object.md,
+ * Behavior) -- a node-level request any Service may make on any text-bearing node, distinct
+ * from the Object-level content.narration ElonnApp's own narration effect already speaks.
+ * Text-bearing only: a node with no text has nothing to speak regardless of the request.
+ */
+fun speechRequestedNodes(obj: WorldObject): List<JSONObject> =
+    allMatchingBodyNodes(obj.content.optJSONArray("body")) { node ->
+        node.optJSONObject("behavior")?.optBoolean("speech", false) == true && node.optString("text").isNotBlank()
+    }
+
+/**
+ * A `group`/`section` node's own `presentation.layout` (dev.elonn canonical/object.md,
+ * Content presentation) -- `row` or `column`; absence, or any other value, is reported as
+ * blank so a caller falls back to its own existing default rather than branching on an
+ * unrecognized value here.
+ */
+fun presentationLayout(node: JSONObject): String =
+    node.optJSONObject("presentation")?.optString("layout").orEmpty()
+
+/**
+ * A content node's own `presentation.color` (dev.elonn canonical/object.md, Content
+ * presentation) -- an RGB/RGBA hex string, `#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`, the same
+ * channel order CSS and every other Runtime read it in. Returns a packed ARGB int (Android's
+ * own native color representation) or null for anything not a well-formed canonical color --
+ * World has already validated this (world.elonn's Composer::sanitizedPresentation()), but a
+ * Runtime never assumes an upstream guarantee it can cheaply verify itself. Pure int math, no
+ * android.graphics.Color.parseColor() call: that method accepts only 6/8-digit AARRGGBB,
+ * neither the 3/4-digit short forms nor RGBA channel order this canonical vocabulary uses.
+ */
+fun parseCanonicalHexColor(hex: String): Int? {
+    val digits = hex.removePrefix("#")
+    val expanded = when (digits.length) {
+        3 -> digits.map { "$it$it" }.joinToString("") + "ff"
+        4 -> digits.map { "$it$it" }.joinToString("")
+        6 -> digits + "ff"
+        8 -> digits
+        else -> return null
+    }
+    if (!Regex("^[0-9a-fA-F]{8}$").matches(expanded)) {
+        return null
+    }
+    val r = expanded.substring(0, 2).toInt(16)
+    val g = expanded.substring(2, 4).toInt(16)
+    val b = expanded.substring(4, 6).toInt(16)
+    val a = expanded.substring(6, 8).toInt(16)
+    return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
 data class RuntimeAction(
     val id: String,
     val type: String,

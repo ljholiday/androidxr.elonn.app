@@ -292,4 +292,75 @@ class RuntimeModelTest {
         assertEquals(FormContent.Empty.arrayAddLabel, form.arrayAddLabel)
         assertEquals(FormContent.Empty.arrayRemoveLabel, form.arrayRemoveLabel)
     }
+
+    // -- speechRequestedNodes / presentationLayout / parseCanonicalHexColor (dev.elonn
+    // canonical/object.md, Content presentation; Behavior) --------------------------------
+
+    @Test
+    fun speechRequestedNodesFindsATopLevelNode() {
+        val obj = objectWithBody("""[{"node": "paragraph", "text": "Speak this.", "behavior": {"speech": true}}]""")
+
+        val found = speechRequestedNodes(obj)
+
+        assertEquals(1, found.size)
+        assertEquals("Speak this.", found[0].optString("text"))
+    }
+
+    @Test
+    fun speechRequestedNodesRecursesIntoGroupSectionAndListItems() {
+        val obj = objectWithBody(
+            """[
+                {"node": "section", "kind": "intro", "content": [
+                    {"node": "paragraph", "text": "In a section.", "behavior": {"speech": true}}
+                ]},
+                {"node": "list", "ordered": false, "items": [
+                    {"content": [{"node": "paragraph", "text": "In a list item.", "behavior": {"speech": true}}]}
+                ]},
+                {"node": "paragraph", "text": "Not requested."}
+            ]"""
+        )
+
+        val found = speechRequestedNodes(obj).map { it.optString("text") }
+
+        assertEquals(listOf("In a section.", "In a list item."), found)
+    }
+
+    @Test
+    fun speechRequestedNodesIgnoresABlankTextNodeEvenIfRequested() {
+        val obj = objectWithBody("""[{"node": "paragraph", "text": "", "behavior": {"speech": true}}]""")
+
+        assertEquals(0, speechRequestedNodes(obj).size)
+    }
+
+    @Test
+    fun presentationLayoutReadsTheDeclaredValue() {
+        val node = JSONObject("""{"node": "group", "presentation": {"layout": "row"}}""")
+
+        assertEquals("row", presentationLayout(node))
+    }
+
+    @Test
+    fun presentationLayoutIsBlankWhenAbsent() {
+        val node = JSONObject("""{"node": "group"}""")
+
+        assertEquals("", presentationLayout(node))
+    }
+
+    @Test
+    fun parseCanonicalHexColorHandlesAllFourCanonicalLengths() {
+        assertEquals(0xFF336699.toInt(), parseCanonicalHexColor("#336699"))
+        assertEquals(0x80336699.toInt(), parseCanonicalHexColor("#33669980"))
+        // #RGB: each digit doubled, no alpha -- #09C -> #0099CC.
+        assertEquals(0xFF0099CC.toInt(), parseCanonicalHexColor("#09C"))
+        // #RGBA: each digit doubled, alpha included -- #09C8 -> #0099CC88.
+        assertEquals(0x880099CC.toInt(), parseCanonicalHexColor("#09C8"))
+    }
+
+    @Test
+    fun parseCanonicalHexColorIsNullForAnythingNotWellFormed() {
+        assertNull(parseCanonicalHexColor("not-a-color"))
+        assertNull(parseCanonicalHexColor("#12345"))
+        assertNull(parseCanonicalHexColor("#zzzzzz"))
+        assertNull(parseCanonicalHexColor(""))
+    }
 }
