@@ -131,7 +131,6 @@ private fun firstMatchingBodyNode(nodes: org.json.JSONArray?, predicate: (JSONOb
 data class RuntimeAction(
     val id: String,
     val type: String,
-    val targetId: String,
     val label: String,
     val submitLabel: String,
     val operationInvocation: JSONObject?,
@@ -248,13 +247,11 @@ data class RuntimeState(
 object RuntimeInterpreter {
 
     fun apply(dataset: JSONObject): RuntimeState {
-        val objectsById = readObjects(dataset.optJSONArray("objects"))
+        val actionsById = LinkedHashMap<String, RuntimeAction>()
+        val objectsById = readObjects(dataset.optJSONArray("objects"), actionsById)
         val collectionsById = readCollections(dataset.optJSONArray("collections"))
-        val actionsById = readActions(dataset.optJSONArray("actions"))
         val resourcesById = readResources(dataset.optJSONArray("resources"))
         val placements = readPlacements(dataset.optJSONArray("placements"))
-
-        attachActionsToObjects(objectsById, actionsById)
 
         val space = resolveZone("space", placements, objectsById)
         val carry = resolveZone("carry", placements, objectsById)
@@ -302,7 +299,7 @@ object RuntimeInterpreter {
         )
     }
 
-    private fun readObjects(items: org.json.JSONArray?): Map<String, WorldObject> {
+    private fun readObjects(items: org.json.JSONArray?, actionsById: MutableMap<String, RuntimeAction>): Map<String, WorldObject> {
         val result = LinkedHashMap<String, WorldObject>()
         for (payload in objects(items)) {
             val id = payload.optString("id")
@@ -319,6 +316,7 @@ object RuntimeInterpreter {
                 summary = payload.optString("summary"),
                 content = content,
                 resourceIds = resourceIds,
+                actionIds = readActionList(payload.optJSONArray("actions"), actionsById).toMutableList(),
                 state = readState(payload.optJSONObject("state")),
             )
         }
@@ -346,17 +344,23 @@ object RuntimeInterpreter {
         return result
     }
 
-    private fun readActions(items: org.json.JSONArray?): Map<String, RuntimeAction> {
-        val result = LinkedHashMap<String, RuntimeAction>()
+    /**
+     * An Object's own contained Actions (dev.elonn canonical/action.md, Containment): parsed
+     * directly off the Object's own `actions` array -- never a separate Dataset-level list
+     * matched to its subject by a `target` id. Each parsed RuntimeAction is also recorded into
+     * the shared [actionsById] map so [WorldObject.actionIds] can still resolve through
+     * [RuntimeState.actionsById], mirroring web.elonn.local's dataset-parser.js parseActionList().
+     */
+    private fun readActionList(items: org.json.JSONArray?, actionsById: MutableMap<String, RuntimeAction>): List<String> {
+        val ids = mutableListOf<String>()
         for (payload in objects(items)) {
             val id = payload.optString("id")
             if (id.isBlank()) continue
             val content = payload.optJSONObject("content") ?: JSONObject()
             val availability = payload.optJSONObject("availability")
-            result[id] = RuntimeAction(
+            actionsById[id] = RuntimeAction(
                 id = id,
                 type = payload.optString("type"),
-                targetId = payload.optString("target"),
                 // optString(key, fallback) only falls back for an absent/null key -- World
                 // sending content.label present but "" would slip through un-defaulted
                 // (org.json's optString(name, fallback) only checks JSONObject.NULL/absent, not
@@ -375,8 +379,9 @@ object RuntimeInterpreter {
                 enabled = availability == null || availability.optString("state") == "enabled",
                 reason = availability?.optString("reason").orEmpty(),
             )
+            ids.add(id)
         }
-        return result
+        return ids
     }
 
     // resource.md: a Resource is never a loose URL field -- `source` is read
@@ -451,14 +456,6 @@ object RuntimeInterpreter {
             if (it == "ok" || it == "notice" || it == "error") it else "error"
         }
         return DatasetStatus(severity, status.optString("message"))
-    }
-
-    private fun attachActionsToObjects(objectsById: Map<String, WorldObject>, actionsById: Map<String, RuntimeAction>) {
-        for (action in actionsById.values) {
-            if (action.targetId.isNotBlank()) {
-                objectsById[action.targetId]?.actionIds?.add(action.id)
-            }
-        }
     }
 
     private fun resolveZone(

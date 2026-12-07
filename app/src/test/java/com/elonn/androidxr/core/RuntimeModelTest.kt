@@ -200,11 +200,11 @@ class RuntimeModelTest {
         val dataset = JSONObject(
             """{
                 "id": "dataset:world:1", "type": "world",
-                "objects": [], "collections": [], "relationships": [], "resources": [], "placements": [], "errors": [],
-                "actions": [
-                    {"id": "action:1", "type": "operation_invocation", "target": "",
+                "objects": [{"id": "object:1", "type": "test.object", "actions": [
+                    {"id": "action:1", "type": "operation_invocation",
                      "content": {"label": ""}}
-                ]
+                ]}],
+                "collections": [], "relationships": [], "resources": [], "placements": [], "errors": []
             }"""
         )
 
@@ -222,11 +222,11 @@ class RuntimeModelTest {
         val dataset = JSONObject(
             """{
                 "id": "dataset:world:1", "type": "world",
-                "objects": [], "collections": [], "relationships": [], "resources": [], "placements": [], "errors": [],
-                "actions": [
-                    {"id": "action:1", "type": "invoke_operation", "target": "",
+                "objects": [{"id": "object:1", "type": "test.object", "actions": [
+                    {"id": "action:1", "type": "invoke_operation",
                      "content": {"label": "Inbox"}}
-                ]
+                ]}],
+                "collections": [], "relationships": [], "resources": [], "placements": [], "errors": []
             }"""
         )
 
@@ -241,11 +241,11 @@ class RuntimeModelTest {
         val dataset = JSONObject(
             """{
                 "id": "dataset:world:1", "type": "world",
-                "objects": [], "collections": [], "relationships": [], "resources": [], "placements": [], "errors": [],
-                "actions": [
-                    {"id": "action:1", "type": "invoke_operation", "target": "",
+                "objects": [{"id": "object:1", "type": "test.object", "actions": [
+                    {"id": "action:1", "type": "invoke_operation",
                      "content": {"label": "Edit profile", "submit_label": "Save"}}
-                ]
+                ]}],
+                "collections": [], "relationships": [], "resources": [], "placements": [], "errors": []
             }"""
         )
 
