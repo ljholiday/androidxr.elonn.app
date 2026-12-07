@@ -74,6 +74,7 @@ import com.elonn.androidxr.core.FindingEntry
 import com.elonn.androidxr.core.FormContent
 import com.elonn.androidxr.core.compactBodyText
 import com.elonn.androidxr.core.firstImageMediaResource
+import com.elonn.androidxr.core.HostnameStore
 import com.elonn.androidxr.core.PanelStore
 import com.elonn.androidxr.core.RuntimeAction
 import com.elonn.androidxr.core.RuntimeInterpreter
@@ -173,7 +174,10 @@ private fun ElonnApp() {
     var lastNarratedObjectId by remember { mutableStateOf<String?>(null) }
     val auth = remember { AuthClient() }
     val world = remember {
-        WorldClient(renderer = if (usesSpatialSpacePresentation(context)) "headset" else "phone")
+        WorldClient(
+            renderer = if (usesSpatialSpacePresentation(context)) "headset" else "phone",
+            hostname = HostnameStore(context).get(),
+        )
     }
     val tokenStore = remember { TokenStore(context) }
     val scope = rememberCoroutineScope()

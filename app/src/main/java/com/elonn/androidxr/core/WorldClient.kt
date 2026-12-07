@@ -62,6 +62,10 @@ class WorldClient(
     // Declared to World on every Call. It must name the presentation this build actually renders
     // ("headset" or "phone"), so World composes content this device can show.
     private val renderer: String,
+    // This install's own locally generated, persisted environment id (HostnameStore) -- required
+    // on every Call so World can scope this environment's World Dataset independently of every
+    // other one this member uses (dev.elonn canonical/context.md, Runtime environment identity).
+    private val hostname: String,
     // OkHttp's own default (10s connect/read/write) genuinely isn't enough -- a real
     // world.compose search ("cars") took just over 11s and got cut off by it live on-device.
     private val http: OkHttpClient =
@@ -106,6 +110,7 @@ class WorldClient(
             put("context", JSONObject().apply {
                 put("runtime", JSONObject().apply {
                     put("id", RuntimeConfig.RUNTIME_ID)
+                    put("hostname", hostname)
                     put("version", RuntimeConfig.VERSION)
                     put("renderer", renderer)
                     put("capabilities", JSONObject().apply {
