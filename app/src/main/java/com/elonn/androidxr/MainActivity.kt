@@ -914,28 +914,18 @@ private fun CarryObjectBodyContent(
         modifier = modifier.verticalScroll(rememberScrollState()),
     ) {
         // Whichever Object is actually on screen -- the focused subject, or the container
-        // itself before anything is focused (demo's own first beat, freshly opened). A
-        // step-sequence control (any Action typed "advance_demo" -- a generic convention, not
-        // keyed to demo.elonn specifically) reads top-to-bottom as a toolbar for the whole
-        // Object, so it goes above the content it controls regardless of which branch this is,
-        // unlike an ordinary focused subject's own Actions (a message's Reply, a document's
-        // links), which stay stacked below their content as before.
+        // itself before anything is focused. Its own `body` already carries its Actions
+        // wherever World and the Service placed them (dev.elonn canonical/object.md, Content
+        // body; Actions not placed in body) -- SingleObjectBody renders the whole thing in that
+        // one given order, so there is nothing left here to decide.
         val displayObj = subjectObj ?: obj
-        val isStepSequence = displayObj.actionIds.mapNotNull { state.actionsById[it] }.any { it.type == "advance_demo" }
-        val dispatch: (String, JSONObject) -> Unit = { label, invocation -> inputs.onDispatch(label, invocation, obj.id) }
-        if (isStepSequence) {
-            StepSequenceActions(displayObj, state, onDispatch = dispatch)
-            SingleObjectBody(displayObj = displayObj, containerObj = obj, state = state, inputs = inputs)
-        } else if (subjectObj != null) {
-            SingleObjectBody(displayObj = subjectObj, containerObj = obj, state = state, inputs = inputs)
-            ActionLines(subjectObj, state, onDispatch = dispatch)
-        } else {
-            SingleObjectBody(displayObj = obj, containerObj = obj, state = state, inputs = inputs)
-            // A member row or Action button rendered inside this already-open Carry Object
-            // navigates it in place (originObjectId = obj.id) rather than opening a new one --
-            // see CarryInputs.onSelect/onDispatch's own doc.
+        SingleObjectBody(displayObj = displayObj, containerObj = obj, state = state, inputs = inputs)
+        if (subjectObj == null) {
+            // A member row rendered inside this already-open Carry Object navigates it in
+            // place (originObjectId = obj.id) rather than opening a new one -- see
+            // CarryInputs.onSelect's own doc. Collection membership has its own order
+            // (dataset.md, Ordering) independent of body; it is not a body node.
             MemberContent(obj, state, onSelect = { id -> inputs.onSelect(id, obj.id) })
-            ActionLines(obj, state, onDispatch = dispatch)
         }
     }
 }
@@ -950,6 +940,10 @@ private fun CarryObjectBodyContent(
  */
 @Composable
 private fun SingleObjectBody(displayObj: WorldObject, containerObj: WorldObject, state: RuntimeState, inputs: CarryInputs) {
+    // A member row or Action button rendered inside this already-open Carry Object navigates
+    // it in place (originObjectId = containerObj.id) rather than opening a new one -- see
+    // CarryInputs.onDispatch's own doc.
+    val dispatch: (String, JSONObject) -> Unit = { label, invocation -> inputs.onDispatch(label, invocation, containerObj.id) }
     if (displayObj.type == "document") {
         // An interpreted web document (Find's find.open result,
         // dev.elonn canonical/html.md) is partitioned into semantic
@@ -969,6 +963,7 @@ private fun SingleObjectBody(displayObj: WorldObject, containerObj: WorldObject,
             // container's history).
             onFocusRegion = { _, region -> inputs.onFocusRegion(containerObj.id, region) },
             state = state,
+            dispatch = dispatch,
         )
     } else {
         // summary and body are not a strict either/or (object.md,
@@ -992,7 +987,7 @@ private fun SingleObjectBody(displayObj: WorldObject, containerObj: WorldObject,
         } else {
             val bodyNodes = displayObj.content.optJSONArray("body")
             if (bodyNodes != null && bodyNodes.length() > 0) {
-                BodyContentNodes(bodyNodes, state)
+                BodyContentNodes(bodyNodes, state, dispatch)
             }
             ResourceLines(displayObj, state)
         }
@@ -1499,6 +1494,7 @@ private fun DocumentBody(
     focusedRegion: String,
     onFocusRegion: (String, String) -> Unit,
     state: RuntimeState,
+    dispatch: (String, JSONObject) -> Unit,
 ) {
     val regions = obj.content.optJSONArray("regions") ?: return
     var selectedContent: JSONArray? = null
@@ -1513,9 +1509,9 @@ private fun DocumentBody(
     }
 
     when {
-        regions.length() > 1 && selectedContent != null -> BodyContentNodes(selectedContent, state)
+        regions.length() > 1 && selectedContent != null -> BodyContentNodes(selectedContent, state, dispatch)
         regions.length() > 1 -> DocumentRegionList(regions, obj.id, onFocusRegion)
-        regions.length() == 1 -> BodyContentNodes(regions.optJSONObject(0)?.optJSONArray("content") ?: JSONArray(), state)
+        regions.length() == 1 -> BodyContentNodes(regions.optJSONObject(0)?.optJSONArray("content") ?: JSONArray(), state, dispatch)
     }
 }
 
@@ -1549,31 +1545,37 @@ private fun DocumentRegionList(regions: JSONArray, objectId: String, onFocusRegi
 }
 
 @Composable
-private fun BodyContentNodes(nodes: JSONArray, state: RuntimeState) {
+private fun BodyContentNodes(nodes: JSONArray, state: RuntimeState, dispatch: (String, JSONObject) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(ElonnSpacing.sm)) {
         for (i in 0 until nodes.length()) {
             val node = nodes.optJSONObject(i) ?: continue
-            BodyContentNode(node, state)
+            BodyContentNode(node, state, dispatch)
         }
     }
 }
 
 @Composable
-private fun BodyContentNode(node: JSONObject, state: RuntimeState) {
+private fun BodyContentNode(node: JSONObject, state: RuntimeState, dispatch: (String, JSONObject) -> Unit) {
     when (node.optString("node")) {
         "heading" -> Text(node.optString("text"), style = MaterialTheme.typography.titleSmall)
         "paragraph" -> Text(node.optString("text"), style = MaterialTheme.typography.bodyMedium)
         // group has no semantic label of its own; section's `kind` is content-level
         // semantics, not presentation (object.md, Content body) -- neither is rendered
         // differently here yet, both just recurse their own content in order.
-        "group", "section" -> BodyContentNodes(node.optJSONArray("content") ?: JSONArray(), state)
-        "list" -> BodyList(node, state)
+        "group", "section" -> BodyContentNodes(node.optJSONArray("content") ?: JSONArray(), state, dispatch)
+        "list" -> BodyList(node, state, dispatch)
         "media" -> BodyMedia(node, state)
+        // action.md, Containment; object.md, Actions not placed in body: references one entry
+        // in the same Object's own `actions` by id -- rendered exactly where this node sits in
+        // `body`, same as any other node. World guarantees every Action is referenced
+        // somewhere; a reference that still fails to resolve renders nothing, the same as an
+        // unresolved `media` reference, rather than guessing.
+        "action" -> state.actionsById[node.optString("action_id")]?.let { ActionNode(it, state, dispatch) }
     }
 }
 
 @Composable
-private fun BodyList(node: JSONObject, state: RuntimeState) {
+private fun BodyList(node: JSONObject, state: RuntimeState, dispatch: (String, JSONObject) -> Unit) {
     val ordered = node.optBoolean("ordered", false)
     val items = node.optJSONArray("items") ?: JSONArray()
     Column(verticalArrangement = Arrangement.spacedBy(ElonnSpacing.sm)) {
@@ -1581,7 +1583,7 @@ private fun BodyList(node: JSONObject, state: RuntimeState) {
             val item = items.optJSONObject(i) ?: continue
             Row {
                 Text(if (ordered) "${i + 1}. " else "• ", style = MaterialTheme.typography.bodyMedium)
-                BodyContentNodes(item.optJSONArray("content") ?: JSONArray(), state)
+                BodyContentNodes(item.optJSONArray("content") ?: JSONArray(), state, dispatch)
             }
         }
     }
@@ -1662,66 +1664,21 @@ private fun MemberContent(obj: WorldObject, state: RuntimeState, onSelect: (Stri
 }
 
 /**
- * A step-sequence control's own Actions (any typed "advance_demo"), laid out as one tight
- * horizontal row -- ActionLines' Column stacks each Action on its own line, which reads fine
- * for an arbitrary-length list but leaves a wide, loose gap between just two controls like
- * Back/Next that read as a single toolbar.
+ * One Action, rendered exactly where its `action` body node sits (dev.elonn canonical/object.md,
+ * Content body; Actions not placed in body) -- a simple action is a button, one with arguments
+ * gets a real form, a blocked one shows World's reason, not nothing (action.md). There is
+ * nothing here to group or order: `body` already placed this node; two adjacent `action` nodes
+ * simply render as two adjacent ActionNodes, with no column/row decision made on their behalf.
  */
 @Composable
-private fun StepSequenceActions(obj: WorldObject, state: RuntimeState, onDispatch: (String, JSONObject) -> Unit) {
-    val actions = visibleActions(obj, state)
-    Row(
-        modifier = Modifier.padding(bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (action in actions) {
-            when {
-                action.isSimpleAction -> TextButton(onClick = { onDispatch(action.label, action.operationInvocation!!) }) {
-                    Text(action.label, maxLines = 1, softWrap = false)
-                }
-                action.needsForm -> ActionForm(action, state.formContent, onDispatch)
-                !action.enabled -> Column {
-                    Text(action.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f), maxLines = 1, softWrap = false)
-                    if (action.reason.isNotBlank()) {
-                        Text(action.reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * An Object's own Actions, collapsed to one entry per distinct (label, reason): a Service
- * mid-migration to Action/Containment (dev.elonn canonical/action.md) can still emit both its
- * old flat/unnested copy of an Action and World's folded, content-nested copy of the same one
- * side by side on the same Object -- two entries that read identically to a member are not two
- * real choices. Keeps whichever copy of a group is actually dispatchable (its own
- * operation_invocation resolved), since the unfolded copy commonly isn't; for a disabled pair
- * neither is dispatchable, so the first is kept, same visible result either way.
- */
-private fun visibleActions(obj: WorldObject, state: RuntimeState): List<RuntimeAction> =
-    obj.actionIds.mapNotNull { state.actionsById[it] }
-        .groupBy { it.label to it.reason }
-        .values
-        .map { group -> group.firstOrNull { it.isDispatchable } ?: group.first() }
-
-/** action.md: a simple action is a button; one with arguments gets a real form; a blocked one shows World's reason, not nothing. */
-@Composable
-private fun ActionLines(obj: WorldObject, state: RuntimeState, onDispatch: (String, JSONObject) -> Unit) {
-    val actions = visibleActions(obj, state)
-    Column(modifier = Modifier.padding(top = 4.dp)) {
-        for (action in actions) {
-            when {
-                action.isSimpleAction -> TextButton(onClick = { onDispatch(action.label, action.operationInvocation!!) }) { Text(action.label) }
-                action.needsForm -> ActionForm(action, state.formContent, onDispatch)
-                !action.enabled -> Column(modifier = Modifier.padding(vertical = 2.dp)) {
-                    Text(action.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
-                    if (action.reason.isNotBlank()) {
-                        Text(action.reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
-                    }
-                }
+private fun ActionNode(action: RuntimeAction, state: RuntimeState, onDispatch: (String, JSONObject) -> Unit) {
+    when {
+        action.isSimpleAction -> TextButton(onClick = { onDispatch(action.label, action.operationInvocation!!) }) { Text(action.label) }
+        action.needsForm -> ActionForm(action, state.formContent, onDispatch)
+        !action.enabled -> Column(modifier = Modifier.padding(vertical = 2.dp)) {
+            Text(action.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
+            if (action.reason.isNotBlank()) {
+                Text(action.reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
             }
         }
     }
