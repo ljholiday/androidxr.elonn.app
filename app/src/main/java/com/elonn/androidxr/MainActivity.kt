@@ -1669,7 +1669,7 @@ private fun MemberContent(obj: WorldObject, state: RuntimeState, onSelect: (Stri
  */
 @Composable
 private fun StepSequenceActions(obj: WorldObject, state: RuntimeState, onDispatch: (String, JSONObject) -> Unit) {
-    val actions = obj.actionIds.mapNotNull { state.actionsById[it] }
+    val actions = visibleActions(obj, state)
     Row(
         modifier = Modifier.padding(bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1677,10 +1677,12 @@ private fun StepSequenceActions(obj: WorldObject, state: RuntimeState, onDispatc
     ) {
         for (action in actions) {
             when {
-                action.isSimpleAction -> TextButton(onClick = { onDispatch(action.label, action.operationInvocation!!) }) { Text(action.label) }
+                action.isSimpleAction -> TextButton(onClick = { onDispatch(action.label, action.operationInvocation!!) }) {
+                    Text(action.label, maxLines = 1, softWrap = false)
+                }
                 action.needsForm -> ActionForm(action, state.formContent, onDispatch)
                 !action.enabled -> Column {
-                    Text(action.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
+                    Text(action.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f), maxLines = 1, softWrap = false)
                     if (action.reason.isNotBlank()) {
                         Text(action.reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f))
                     }
@@ -1690,10 +1692,25 @@ private fun StepSequenceActions(obj: WorldObject, state: RuntimeState, onDispatc
     }
 }
 
+/**
+ * An Object's own Actions, collapsed to one entry per distinct (label, reason): a Service
+ * mid-migration to Action/Containment (dev.elonn canonical/action.md) can still emit both its
+ * old flat/unnested copy of an Action and World's folded, content-nested copy of the same one
+ * side by side on the same Object -- two entries that read identically to a member are not two
+ * real choices. Keeps whichever copy of a group is actually dispatchable (its own
+ * operation_invocation resolved), since the unfolded copy commonly isn't; for a disabled pair
+ * neither is dispatchable, so the first is kept, same visible result either way.
+ */
+private fun visibleActions(obj: WorldObject, state: RuntimeState): List<RuntimeAction> =
+    obj.actionIds.mapNotNull { state.actionsById[it] }
+        .groupBy { it.label to it.reason }
+        .values
+        .map { group -> group.firstOrNull { it.isDispatchable } ?: group.first() }
+
 /** action.md: a simple action is a button; one with arguments gets a real form; a blocked one shows World's reason, not nothing. */
 @Composable
 private fun ActionLines(obj: WorldObject, state: RuntimeState, onDispatch: (String, JSONObject) -> Unit) {
-    val actions = obj.actionIds.mapNotNull { state.actionsById[it] }
+    val actions = visibleActions(obj, state)
     Column(modifier = Modifier.padding(top = 4.dp)) {
         for (action in actions) {
             when {

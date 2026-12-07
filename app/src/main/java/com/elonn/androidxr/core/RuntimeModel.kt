@@ -366,8 +366,16 @@ object RuntimeInterpreter {
                 // (org.json's optString(name, fallback) only checks JSONObject.NULL/absent, not
                 // an explicit empty string). .ifBlank{} catches both, matching web.elonn.local's
                 // common.text() and unity.elonn.app's Text() (fixed the same way after this
-                // exact gap let an Action's own .Type leak onto a button there).
-                label = content.optString("label").ifBlank { "Action" },
+                // exact gap let an Action's own .Type leak onto a button there). Full chain
+                // mirrors dataset-parser.js's parseActionList() exactly: content.label ||
+                // content.name || action.label || action.name, "Action" only as the true last
+                // resort -- a Service that hasn't folded onto content yet (a flat, unnested
+                // label/name straight on the action) still reads correctly here.
+                label = content.optString("label")
+                    .ifBlank { content.optString("name") }
+                    .ifBlank { payload.optString("label") }
+                    .ifBlank { payload.optString("name") }
+                    .ifBlank { "Action" },
                 // content.submit_label (nested, canonical {id,type,content} shape) or a flat
                 // submit_label on the action itself -- mirrors web.elonn.local's dataset-parser.js
                 // (content.submit_label || action.submit_label). Distinct from label: a form's
