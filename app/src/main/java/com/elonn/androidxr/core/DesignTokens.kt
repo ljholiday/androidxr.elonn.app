@@ -7,7 +7,7 @@ import org.json.JSONObject
  * decision.member_theming_design_token_system_corrected_20261023 on agents.elonn.com). `type` is
  * one of `color` (a `#rrggbb` String), `relative` (a Number multiplier relative to this Runtime's
  * own base unit), `weight` (a Number font-weight), `keyword` (a String like `"full"`, meaningful
- * only to this Runtime's own interpretation), or `font_family` (a literal String).
+ * only to this Runtime's own interpretation), or `font-family` (a literal String).
  */
 data class ThemeToken(val value: Any?, val type: String)
 
@@ -22,7 +22,7 @@ data class ResolvedTheme(
     fun relative(key: String): Double? = (tokens[key]?.takeIf { it.type == "relative" }?.value as? Number)?.toDouble()
     fun weight(key: String): Int? = (tokens[key]?.takeIf { it.type == "weight" }?.value as? Number)?.toInt()
     fun keyword(key: String): String? = tokens[key]?.takeIf { it.type == "keyword" }?.value as? String
-    fun fontFamily(key: String): String? = tokens[key]?.takeIf { it.type == "font_family" }?.value as? String
+    fun fontFamily(key: String): String? = tokens[key]?.takeIf { it.type == "font-family" }?.value as? String
 
     companion object {
         val Empty = ResolvedTheme(theme = "", version = 0, scale = "md", tokens = emptyMap())

@@ -12,14 +12,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.elonn.androidxr.core.DefaultTheme
 import com.elonn.androidxr.core.ResolvedTheme
 
 /**
- * Fallback colors, used until the first World Dataset response resolves a real theme (and for any
- * color role the canonical token set has no equivalent for -- secondary/tertiary have no canonical
- * counterpart, so they stay these bespoke values always). Originally chosen deliberately dark,
- * near-opaque, high-contrast against a live camera feed -- see elonnColorScheme() below for how the
- * member's resolved color.* tokens now override everything that DOES have a canonical equivalent.
+ * Fallback colors, used for any color role the canonical token set has no equivalent for
+ * (the Container/"on" pairs), and as the literal values underneath secondary/tertiary until
+ * elonnColorScheme() below overrides them from the member's resolved color.secondary/
+ * color.tertiary tokens. Originally chosen deliberately dark, near-opaque, high-contrast
+ * against a live camera feed.
  */
 private val ElonnColorScheme =
     darkColorScheme(
@@ -48,9 +49,9 @@ private val ElonnColorScheme =
 /**
  * 1 canonical `relative`-type token unit = this many dp, for spacing and radius -- the same base
  * web.elonn.local's CSS adapter uses for rem (1 unit = 1rem = 16px by default), so a given token
- * value reads as the same proportion on both Runtimes. borderWidth is the one category this does
+ * value reads as the same proportion on both Runtimes. border-width is the one category this does
  * NOT apply to: those values (0/1/2) are already literal dp counts, the same way the Web adapter
- * treats borderWidth as literal px rather than rem.
+ * treats border-width as literal px rather than rem.
  */
 private const val TOKEN_BASE_DP = 16f
 
@@ -63,16 +64,16 @@ private const val TOKEN_BASE_DP = 16f
  * reach, and Compose recomposes each of them automatically when it changes.
  */
 object CurrentTheme {
-    var value: ResolvedTheme by mutableStateOf(ResolvedTheme.Empty)
+    var value: ResolvedTheme by mutableStateOf(DefaultTheme)
 }
 
 /** Ambient access to the current theme for ElonnSpacing/ElonnBorderWidth/ElonnRadius below. */
-val LocalResolvedTheme = compositionLocalOf { ResolvedTheme.Empty }
+val LocalResolvedTheme = compositionLocalOf { DefaultTheme }
 
 /**
  * Builds a ColorScheme from the member's resolved theme, overriding every role with a direct
- * canonical color.* counterpart and leaving every role without one (secondary, tertiary, and
- * their "on" / Container pairs) at the bespoke fallback above. onPrimary/onError/onPrimaryContainer
+ * canonical color.* counterpart and leaving every role without one (the Container/"on" pairs)
+ * at the bespoke fallback above. onPrimary/onSecondary/onTertiary/onError/onPrimaryContainer
  * are deliberately set to the background/text tokens rather than invented contrast colors of
  * their own -- the canonical schema has no separate "on-accent" token yet.
  */
@@ -86,6 +87,8 @@ private fun elonnColorScheme(theme: ResolvedTheme): ColorScheme {
     val text = color("color.text", ElonnColorScheme.onBackground)
     val surface = color("color.surface", ElonnColorScheme.surface)
     val primary = color("color.primary", ElonnColorScheme.primary)
+    val secondary = color("color.secondary", ElonnColorScheme.secondary)
+    val tertiary = color("color.tertiary", ElonnColorScheme.tertiary)
     val border = color("color.border", ElonnColorScheme.outline)
     val danger = color("color.danger", ElonnColorScheme.error)
 
@@ -100,6 +103,8 @@ private fun elonnColorScheme(theme: ResolvedTheme): ColorScheme {
         onPrimary = background,
         primaryContainer = surface,
         onPrimaryContainer = text,
+        secondary = secondary,
+        onSecondary = background,
         // secondaryContainer/onSecondaryContainer are the actual dominant roles in this app's
         // own UI -- PanelWindow's main FloatingWindow background, plus several muted-text spots
         // (MainActivity.kt) -- not primaryContainer/onPrimaryContainer above, which have far
@@ -107,6 +112,8 @@ private fun elonnColorScheme(theme: ResolvedTheme): ColorScheme {
         // site in this repo rather than assumed from Material3's naming.
         secondaryContainer = surface,
         onSecondaryContainer = text,
+        tertiary = tertiary,
+        onTertiary = background,
         error = danger,
         onError = background,
         outline = border,
@@ -117,7 +124,7 @@ private fun elonnColorScheme(theme: ResolvedTheme): ColorScheme {
 /** Border width every FloatingWindow and card uses, so window chrome reads as one visual family. */
 val ElonnBorderWidth: Dp
     @Composable get() {
-        val relative = LocalResolvedTheme.current.relative("borderWidth.thin")
+        val relative = LocalResolvedTheme.current.relative("border-width.thin")
         return if (relative != null) relative.toFloat().dp else 1.5.dp
     }
 
@@ -154,6 +161,6 @@ private fun Dp.withToken(tokenKey: String): Dp {
 fun ElonnTheme(content: @Composable () -> Unit) {
     val theme = CurrentTheme.value
     CompositionLocalProvider(LocalResolvedTheme provides theme) {
-        MaterialTheme(colorScheme = elonnColorScheme(theme), content = content)
+        MaterialTheme(colorScheme = elonnColorScheme(theme), typography = elonnTypography(theme), content = content)
     }
 }

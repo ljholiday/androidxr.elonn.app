@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mirrors DefaultTheme's color.background (core/DefaultTheme.kt, generated from
+         elonn.local's canonical theme-default.json). The launcher icon's adaptive background
+         is a static platform resource, so it can't read the token map at runtime the way
+         Theme.kt's elonnColorScheme() does; this is a hand-kept literal copy, updated
+         alongside DefaultTheme.kt whenever color.background changes. -->
+    <color name="ic_launcher_background">#050809</color>
+</resources>
