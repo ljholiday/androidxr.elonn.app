@@ -135,6 +135,13 @@ class WorldClient(
                         // implemented these primitives and isn't claiming to here.
                         put("spatial_ui", renderer == "headset")
                         put("hand_input", false)
+                        // Native audio playback (NativeAudioPlayer, MainActivity.kt) is now
+                        // implemented -- general-purpose, not keyed to Demo or any one Service --
+                        // this Runtime previously had none at all (confirmed by grep before it
+                        // was built: only WebView-embed media worked). Declared true from
+                        // compileDebugKotlin + testDebugUnitTest verification only; no connected
+                        // device this session, so on-headset playback itself is unconfirmed.
+                        put("native_audio_playback", true)
                     })
                 })
                 put("scope", "default")

@@ -267,14 +267,47 @@ class RuntimeModelTest {
     }
 
     @Test
-    fun resourceIsExternalReferenceOnlyWhenNeitherEmbeddableNorImage() {
+    fun resourceIsExternalReferenceOnlyWhenNeitherEmbeddableNorImageNorAudio() {
         val link = WorldResource(id = "r1", kind = "website.link", source = "https://example.com", label = "")
         val embed = WorldResource(id = "r2", kind = "embed", source = "https://embed.example.com/1", label = "")
         val image = WorldResource(id = "r3", kind = "image", source = "https://img.example.com/a.jpg", label = "")
+        val audio = WorldResource(id = "r4", kind = "audio", source = "https://storage.elonn.local/resources/r4", label = "")
 
         assert(link.isExternalReference)
         assert(!embed.isExternalReference)
         assert(!image.isExternalReference)
+        assert(!audio.isExternalReference)
+    }
+
+    @Test
+    fun resourceIsAudioOnlyWhenKindIsAudioAndSourceIsPresent() {
+        val audio = WorldResource(id = "r1", kind = "audio", source = "https://storage.elonn.local/resources/r1", label = "")
+        val image = WorldResource(id = "r2", kind = "image", source = "https://img.example.com/a.jpg", label = "")
+        val blankSourceAudio = WorldResource(id = "r3", kind = "audio", source = "", label = "")
+
+        assert(audio.isAudio)
+        assert(!image.isAudio)
+        assert(!blankSourceAudio.isAudio)
+    }
+
+    @Test
+    fun mediaAutoplayRequestedReadsBehaviorAutoplay() {
+        val autoplayNode = JSONObject("""{"node": "media", "kind": "audio", "behavior": {"autoplay": true}}""")
+        val noBehaviorNode = JSONObject("""{"node": "media", "kind": "audio"}""")
+        val autoplayFalseNode = JSONObject("""{"node": "media", "kind": "audio", "behavior": {"autoplay": false}}""")
+
+        assert(mediaAutoplayRequested(autoplayNode))
+        assert(!mediaAutoplayRequested(noBehaviorNode))
+        assert(!mediaAutoplayRequested(autoplayFalseNode))
+    }
+
+    @Test
+    fun mediaLoopRequestedReadsBehaviorLoop() {
+        val loopNode = JSONObject("""{"node": "media", "kind": "audio", "behavior": {"loop": true}}""")
+        val noBehaviorNode = JSONObject("""{"node": "media", "kind": "audio"}""")
+
+        assert(mediaLoopRequested(loopNode))
+        assert(!mediaLoopRequested(noBehaviorNode))
     }
 
     @Test

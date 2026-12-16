@@ -74,6 +74,8 @@ import com.elonn.androidxr.core.FindingEntry
 import com.elonn.androidxr.core.FormContent
 import com.elonn.androidxr.core.compactBodyText
 import com.elonn.androidxr.core.firstImageMediaResource
+import com.elonn.androidxr.core.mediaAutoplayRequested
+import com.elonn.androidxr.core.mediaLoopRequested
 import com.elonn.androidxr.core.parseCanonicalHexColor
 import com.elonn.androidxr.core.presentationLayout
 import com.elonn.androidxr.core.speechRequestedNodes
@@ -1666,6 +1668,11 @@ private fun BodyMedia(node: JSONObject, state: RuntimeState) {
             source = resource.source,
             modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp),
         )
+        resource.isAudio -> NativeAudioPlayer(
+            resource = resource,
+            node = node,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        )
         resource.isExternalReference -> Text(
             externalReferenceText(resource),
             style = MaterialTheme.typography.bodySmall,
@@ -1673,6 +1680,108 @@ private fun BodyMedia(node: JSONObject, state: RuntimeState) {
             modifier = Modifier.padding(top = 4.dp),
         )
     }
+}
+
+/**
+ * Native playback for an `audio`-kind Resource (dev.elonn canonical/audio.md), general-purpose
+ * Runtime capability -- not specific to Demo's narration, the first real caller of it. Mirrors
+ * web.elonn.local's documentMedia()/applyMediaBehavior(): a real, always-controllable player
+ * (play/pause here; a browser's native `<audio controls>` there), with `behavior.autoplay`/
+ * `behavior.loop` (object.md, Behavior) honored but never forced -- a blocked or failed
+ * autoplay still leaves a working control, never a broken or missing one.
+ *
+ * This composable instance is itself scoped to one resource id by its caller's own node key
+ * (BodyContentNode's `when` branch is re-entered per node on every recomposition of the same
+ * body), so "already auto-started" is this instance's own remembered state -- unlike Web,
+ * which rebuilds its whole DOM on every render and so must track already-triggered keys
+ * itself, Compose does not need a separate key set here.
+ */
+@Composable
+private fun NativeAudioPlayer(resource: WorldResource, node: JSONObject, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var hasAutoStarted by remember(resource.id) { mutableStateOf(false) }
+    var isPlaying by remember(resource.id) { mutableStateOf(false) }
+    var isPrepared by remember(resource.id) { mutableStateOf(false) }
+    val player = remember(resource.id) {
+        android.media.MediaPlayer().apply {
+            setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+        }
+    }
+
+    DisposableEffect(resource.id) {
+        onDispose { player.release() }
+    }
+
+    LaunchedEffect(resource.id, resource.source) {
+        try {
+            player.setDataSource(mediaPlayerDataSourceFor(context, resource.id, resource.source))
+            player.isLooping = mediaLoopRequested(node)
+            player.setOnCompletionListener { isPlaying = false }
+            player.setOnPreparedListener {
+                isPrepared = true
+                if (mediaAutoplayRequested(node) && !hasAutoStarted) {
+                    hasAutoStarted = true
+                    isPlaying = true
+                    player.start()
+                }
+            }
+            player.prepareAsync()
+        } catch (error: Exception) {
+            // An unreachable or malformed source (network unavailable, a Storage URL that
+            // expired) is a real, expected possible outcome for a best-effort playback
+            // request -- never a reason to crash this Runtime over optional narration audio.
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ElonnSpacing.sm),
+        modifier = modifier,
+    ) {
+        Button(
+            enabled = isPrepared,
+            onClick = {
+                if (isPlaying) {
+                    player.pause()
+                } else {
+                    player.start()
+                }
+                isPlaying = !isPlaying
+            },
+        ) {
+            Text(if (isPlaying) "Pause" else "Play")
+        }
+        Text(
+            resource.label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+        )
+    }
+}
+
+/**
+ * `android.media.MediaPlayer.setDataSource(String)` accepts a file path or an http(s)/content
+ * Uri, never a `data:` URI -- exactly the form an `audio` Resource's `content.source` carries
+ * (dev.elonn canonical/audio.md) when its bytes are embedded directly rather than left as a
+ * Storage URL this Runtime could never authenticate to fetch itself. A `data:` source is
+ * decoded once into this Runtime's own cache dir and that file's path returned instead; any
+ * other source (a plain http(s) URL) is passed through unchanged.
+ */
+private fun mediaPlayerDataSourceFor(context: android.content.Context, resourceId: String, source: String): String {
+    if (!source.startsWith("data:")) {
+        return source
+    }
+
+    val encoded = source.substringAfter(",", "")
+    val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+    val file = java.io.File(context.cacheDir, "native-audio-" + resourceId.hashCode().toString() + ".bin")
+    file.writeBytes(bytes)
+    return file.absolutePath
 }
 
 private fun domainOf(url: String): String = try {

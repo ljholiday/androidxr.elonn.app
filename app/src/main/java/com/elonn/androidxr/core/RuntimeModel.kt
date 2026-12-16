@@ -61,7 +61,11 @@ data class WorldResource(
     // kind identifies it as an image as a visual preview, from the Resource's own kind alone
     // -- never inferred from the owning Service or the field name that referenced it.
     val isImage: Boolean get() = kind == "image" && source.isNotBlank()
-    val isExternalReference: Boolean get() = !isEmbeddable && !isImage && source.startsWith("http")
+    // dev.elonn canonical/audio.md: an `audio` Resource's `source` is a Storage-backed
+    // retrieval URL (storage.elonn.local), the same provenance as any other stored-byte
+    // Resource -- not a third-party embed, so it is fetched directly, unlike isEmbeddable.
+    val isAudio: Boolean get() = kind == "audio" && source.isNotBlank()
+    val isExternalReference: Boolean get() = !isEmbeddable && !isImage && !isAudio && source.startsWith("http")
 }
 
 /**
@@ -202,6 +206,17 @@ fun parseCanonicalHexColor(hex: String): Int? {
     val a = expanded.substring(6, 8).toInt(16)
     return (a shl 24) or (r shl 16) or (g shl 8) or b
 }
+
+/**
+ * A `media` node's own `behavior.autoplay`/`behavior.loop` (dev.elonn canonical/object.md,
+ * Behavior) -- applies only to a `media` node, the same scope Web's applyMediaBehavior()
+ * reads. Absence means no request; a caller applies its own default.
+ */
+fun mediaAutoplayRequested(node: JSONObject): Boolean =
+    node.optJSONObject("behavior")?.optBoolean("autoplay", false) == true
+
+fun mediaLoopRequested(node: JSONObject): Boolean =
+    node.optJSONObject("behavior")?.optBoolean("loop", false) == true
 
 data class RuntimeAction(
     val id: String,
